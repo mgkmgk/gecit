@@ -1,0 +1,164 @@
+const EventEmitter = require('events');
+const { spawn, execFileSync } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+
+class AgentBridge extends EventEmitter {
+  constructor() {
+    super();
+    this.proc = null;
+    this.ready = false;
+    this.accessibilityGranted = true;
+    this.screenSize = { width: 1920, height: 1080 };
+    this.buffer = '';
+  }
+
+  start() {
+    if (this.proc) return;
+    const rootDir = path.join(__dirname, '..');
+
+    if (process.platform === 'win32') {
+      const ps1Path = path.join(rootDir, 'native', 'win', 'GecitWinAgent.ps1');
+      this._spawnAgent('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path]);
+    } else if (process.platform === 'darwin') {
+      const binPath = path.join(rootDir, 'native', 'mac', 'GecitMacAgent');
+      const swiftPath = path.join(rootDir, 'native', 'mac', 'GecitMacAgent.swift');
+
+      if (!fs.existsSync(binPath)) {
+        try {
+          execFileSync('swiftc', ['-O', swiftPath, '-o', binPath]);
+        } catch (err) {
+          this.emit('error', `macOS motoru derlenemedi (Xcode Command Line Tools gerekli): ${err.message}`);
+          return;
+        }
+      }
+      this._spawnAgent(binPath, []);
+    } else {
+      this.emit('error', `Desteklenmeyen işletim sistemi: ${process.platform}`);
+    }
+  }
+
+  _spawnAgent(binaryPath, args = []) {
+    this.proc = spawn(binaryPath, args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    this.proc.stdout.on('data', (chunk) => {
+      this.buffer += chunk.toString('utf8');
+      let idx;
+      while ((idx = this.buffer.indexOf('\n')) !== -1) {
+        const line = this.buffer.slice(0, idx).trim();
+        this.buffer = this.buffer.slice(idx + 1);
+        if (line) this._parseLine(line);
+      }
+    });
+
+    this.proc.stderr.on('data', (chunk) => {
+      const text = chunk.toString('utf8').trim();
+      if (text) this.emit('log', `[Motor] ${text}`);
+    });
+
+    this.proc.on('exit', (code) => {
+      this.ready = false;
+      this.proc = null;
+      this.emit('exit', code);
+    });
+  }
+
+  _parseLine(line) {
+    const parts = line.split('|');
+    const cmd = parts[0];
+
+    if (cmd === 'READY') {
+      this.ready = true;
+      this.screenSize = {
+        width: parseInt(parts[1], 10) || 1920,
+        height: parseInt(parts[2], 10) || 1080,
+      };
+      this.emit('ready', this.screenSize);
+    } else if (cmd === 'PERM') {
+      this.accessibilityGranted = parts[1] === '1';
+      this.emit('permission', this.accessibilityGranted);
+    } else if (cmd === 'EDGE') {
+      this.emit('edge', { edge: parts[1], ratio: parseFloat(parts[2]) || 0.5 });
+    } else if (cmd === 'RETURN') {
+      this.emit('return', { edge: parts[1], ratio: parseFloat(parts[2]) || 0.5 });
+    } else if (cmd === 'MM') {
+      this.emit('mm', { dx: parseInt(parts[1], 10) || 0, dy: parseInt(parts[2], 10) || 0 });
+    } else if (cmd === 'MB') {
+      this.emit('mb', { button: parts[1], down: parts[2] === '1' });
+    } else if (cmd === 'MW') {
+      this.emit('mw', { dx: parseInt(parts[1], 10) || 0, dy: parseInt(parts[2], 10) || 0 });
+    } else if (cmd === 'KB') {
+      this.emit('kb', {
+        vk: parseInt(parts[1], 10) || 0,
+        scan: parseInt(parts[2], 10) || 0,
+        down: parts[3] === '1',
+      });
+    } else if (cmd === 'ESCAPE') {
+      this.emit('escape');
+    } else if (cmd === 'ERROR') {
+      this.emit('error', parts.slice(1).join('|'));
+    } else if (cmd === 'LOG') {
+      this.emit('log', parts.slice(1).join('|'));
+    }
+  }
+
+  send(line) {
+    if (!this.proc || !this.proc.stdin || this.proc.stdin.destroyed) return;
+    try {
+      this.proc.stdin.write(line + '\n');
+    } catch {}
+  }
+
+  configureEdge(edge, enabled, delayMs = 0) {
+    this.send(`CONFIG|${edge}|${enabled ? 1 : 0}|${delayMs}`);
+  }
+
+  setCapture(enabled) {
+    this.send(`CAPTURE|${enabled ? 1 : 0}`);
+  }
+
+  warp(edge, ratio) {
+    this.send(`WARP|${edge}|${Number(ratio).toFixed(4)}`);
+  }
+
+  // macOS Client commands
+  macEnter(entryEdge, ratio) {
+    this.send(`ENTER|${entryEdge}|${Number(ratio).toFixed(4)}`);
+  }
+
+  macLeave() {
+    this.send('LEAVE');
+  }
+
+  macMouseMove(dx, dy) {
+    this.send(`MM|${dx}|${dy}`);
+  }
+
+  macMouseButton(button, down) {
+    this.send(`MB|${button}|${down ? 1 : 0}`);
+  }
+
+  macMouseWheel(dx, dy) {
+    this.send(`MW|${dx}|${dy}`);
+  }
+
+  macKey(keyCode, down) {
+    this.send(`KB|${keyCode}|${down ? 1 : 0}`);
+  }
+
+  stop() {
+    if (this.proc) {
+      this.send('QUIT');
+      setTimeout(() => {
+        if (this.proc) {
+          try { this.proc.kill(); } catch {}
+        }
+      }, 300);
+    }
+  }
+}
+
+module.exports = { AgentBridge };
