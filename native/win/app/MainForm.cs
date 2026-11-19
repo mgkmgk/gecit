@@ -497,10 +497,10 @@ namespace Gecit
 
             cy = ToggleRow(g, x, cy, w, "Ctrl ↔ Cmd Eşleme", "Kopyala/yapıştır kısayollarını Mac'e uyarla", s.SwapCtrlCmd, () => _app.SetSwapCtrlCmd(!s.SwapCtrlCmd));
             cy = ToggleRow(g, x, cy, w, "Ortak Pano", "Metin kopyala-yapıştır eşitleme", s.ClipboardSync, () => _app.SetClipboardSync(!s.ClipboardSync));
-            cy = ToggleRow(g, x, cy, w, "Görsel Pano", "Ekran görüntüsü ve kopyalanan görseller de eşitlensin", s.ImageClipboard && s.ClipboardSync, () => _app.SetImageClipboard(!s.ImageClipboard));
+            cy = ToggleRow(g, x, cy, w, "Görsel Pano", "Ekran görüntüleri ve görseller de eşitlensin", s.ImageClipboard && s.ClipboardSync, () => _app.SetImageClipboard(!s.ImageClipboard));
             cy = ToggleRow(g, x, cy, w, "Köşe Koruması", "Ekran köşelerinde yanlışlıkla geçişi önle", s.CornerGuard, () => _app.SetCornerGuard(!s.CornerGuard));
             cy = ToggleRow(g, x, cy, w, "Tam Ekranda Bekle", "Oyun veya tam ekran video açıkken geçme", s.SkipFullscreen, () => _app.SetSkipFullscreen(!s.SkipFullscreen));
-            cy = ToggleRow(g, x, cy, w, "Açılışta Başlat", "Bilgisayar açılınca arka planda simge olarak çalışsın", s.LaunchAtLogin, () => _app.SetLaunchAtLogin(!s.LaunchAtLogin));
+            cy = ToggleRow(g, x, cy, w, "Açılışta Başlat", "Bilgisayar açılınca arka planda başlasın", s.LaunchAtLogin, () => _app.SetLaunchAtLogin(!s.LaunchAtLogin));
 
             cy += 6;
             cy = SliderRow(g, x, cy, w, "Fare Hassasiyeti", s.MouseSensitivity.ToString("0.0", CultureInfo.InvariantCulture) + "x",

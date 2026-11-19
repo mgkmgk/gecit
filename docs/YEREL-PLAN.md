@@ -67,11 +67,17 @@ Sınama: `node test/interop-client.js 127.0.0.1 <port> <pin>` ve gerçek Mac (El
 
 Bu bölümü her oturum kendi satırı için günceller.
 
-- **Windows:** ilk sürüm hazır — `native/win/app/` (derleme: `npm run build:win-app`, çıktı
-  `native/win/app/bin/Release/Gecit.exe`, tek dosya ~100 KB, .NET Framework 4.8).
-  - Sınandı: JS başvuru istemcisiyle eşleşme (`pair`), hatalı PIN reddi, PIN'siz yeniden bağlanma
-    (`trusted`), şifreli mesajlar iki yönde, hatırlanan cihazların DPAPI ile saklanması, pencere çizimi.
-  - Henüz sınanmadı: gerçek Mac ile fare/klavye aktarımı (kancalar Electron sürümündeki motorun
-    birebir taşınmış hali), tepsi menüsü, ayarlar sekmesi, yerleşim sürükleme.
-  - Sınama ortamı: `GECIT_PORT` ve `GECIT_DATA_DIR` ortam değişkenleri (ayrı port / veri klasörü).
-- **macOS:** bekliyor
+- **Windows:** sürüm 2.0.0 — `native/win/app/`, tek dosya ~115 KB, .NET Framework 4.8.
+  - Paket: `pwsh native/win/app/paketle.ps1` → `dist/windows/` (`GecitKurulum.exe`, `Gecit.exe`,
+    `SHA256.txt`, `OKUBENI.txt`). Kurulum programı uygulamanın kendisidir (harici araç yok).
+  - Özellikler: şifreli sunucu, hatırlanan cihazlar, serbest ekran yerleşimi, klavye düzeni
+    çevirisi, metin + görsel pano, sürükleme/köşe/tam ekran korumaları, tepsi, açılışta başlat,
+    kurulum/kaldırma, günlük dosyası.
+  - Otomatik sınamalar: `test/clip-image-test.ps1` (pano, 6/6), `test/ui-test.ps1` (arayüz, 18/18),
+    kur–doğrula–kaldır döngüsü (15/15), `node test/net-test.js src/network.js` (19/19).
+  - Gerçek Mac (Electron istemci) ile doğrulandı: eşleşme, PIN'siz yeniden bağlanma, PC→Mac metin.
+  - Henüz sınanmadı: gerçek kullanıcıyla fare/klavye aktarımı (motor yapay girdiyi yok sayar),
+    tepsi menüsü, tam ekran / köşe korumalarının gerçek kullanımı.
+  - Sınama ortamı: `GECIT_PORT`, `GECIT_DATA_DIR`, `GECIT_DEBUG=1`.
+- **macOS:** Mac oturumu `native/mac/app/` altında Swift istemcisini yazıyor (yerel commit'ler;
+  push için kullanıcı onayı bekleniyor).
