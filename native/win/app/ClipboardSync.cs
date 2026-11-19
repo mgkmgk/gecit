@@ -27,6 +27,8 @@ namespace Gecit
 
         private sealed class Incoming
         {
+            public string Kind;
+            public string Name;
             public double Id;
             public byte[] Data;
             public int Chunks, Next, Offset;
@@ -43,8 +45,12 @@ namespace Gecit
         private Incoming _incoming;
         private int _sendId;
 
-        /// <summary>Karşı taraf görsel/dosya aktarımını (blob) destekliyor mu (info.caps).</summary>
+        /// <summary>Karşı taraf görsel aktarımını (blob) destekliyor mu (info.caps).</summary>
         public bool PeerSupportsBlob;
+        /// <summary>Karşı taraf dosya panosunu (file) destekliyor mu (info.caps).</summary>
+        public bool PeerSupportsFile;
+
+        private static string IncomingFolder => Path.Combine(Settings.Folder, "Gelen");
 
         public ClipboardSync(Network net, Settings settings, Action<string> log)
         {
@@ -56,6 +62,24 @@ namespace Gecit
             _timer = new System.Windows.Forms.Timer { Interval = 500 };
             _timer.Tick += (s, e) => Poll();
             _timer.Start();
+            ThreadPool.QueueUserWorkItem(_ => CleanIncoming());
+        }
+
+        // Karşıdan gelen dosyalar geçici olarak "Gelen" klasöründe tutulur; bir günden eskiler silinir
+        private static void CleanIncoming()
+        {
+            try
+            {
+                if (!Directory.Exists(IncomingFolder)) return;
+                foreach (string dir in Directory.GetDirectories(IncomingFolder))
+                {
+                    if (DateTime.UtcNow - Directory.GetCreationTimeUtc(dir) > TimeSpan.FromDays(1))
+                    {
+                        try { Directory.Delete(dir, true); } catch { }
+                    }
+                }
+            }
+            catch { }
         }
 
         public void Dispose()
@@ -66,6 +90,7 @@ namespace Gecit
         public void OnDisconnected()
         {
             PeerSupportsBlob = false;
+            PeerSupportsFile = false;
             _incoming = null;
         }
 
@@ -92,7 +117,24 @@ namespace Gecit
                     return;
                 }
 
-                if (!_settings.ImageClipboard || !PeerSupportsBlob || !Clipboard.ContainsImage()) return;
+                if (!_settings.ImageClipboard) return;
+
+                // Dosya: Gezgin'de kopyalanan tek dosya (klasör ve çoklu seçim desteklenmez)
+                if (Clipboard.ContainsFileDropList())
+                {
+                    if (!PeerSupportsFile) return;
+                    System.Collections.Specialized.StringCollection files = Clipboard.GetFileDropList();
+                    if (files.Count != 1 || Directory.Exists(files[0]))
+                    {
+                        _log("Dosya panosu: yalnızca tek dosya gönderilebilir (klasör ya da çoklu seçim desteklenmiyor).");
+                        return;
+                    }
+                    string path = files[0];
+                    ThreadPool.QueueUserWorkItem(_ => ReadAndSendFile(path));
+                    return;
+                }
+
+                if (!PeerSupportsBlob || !Clipboard.ContainsImage()) return;
                 Image image = Clipboard.GetImage();
                 if (image == null) return;
                 // PNG'ye çevirme ve gönderme arayüzü dondurmasın diye arka planda yapılır
@@ -120,19 +162,43 @@ namespace Gecit
                 Post("Panodaki görsel çok büyük (" + (png.Length / (1024 * 1024)) + " MB), gönderilmedi.");
                 return;
             }
-            if (SendBlob("clip-image", "image/png", png))
+            if (SendBlob("clip-image", "image/png", png, null))
                 Post("Panodaki görsel karşıya gönderildi (" + Math.Max(1, png.Length / 1024) + " KB).");
         }
 
+        private void ReadAndSendFile(string path)
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                if (!info.Exists || info.Length == 0) return;
+                if (info.Length > MaxBlobBytes)
+                {
+                    Post("Dosya çok büyük (" + (info.Length / (1024 * 1024)) + " MB); en çok 16 MB gönderilebilir.");
+                    return;
+                }
+                byte[] data = File.ReadAllBytes(path);
+                if (SendBlob("clip-file", "application/octet-stream", data, info.Name))
+                    Post("Dosya karşıya gönderildi: " + info.Name + " (" + Math.Max(1, data.Length / 1024) + " KB).");
+            }
+            catch (Exception ex)
+            {
+                Post("Dosya okunamadı: " + ex.Message);
+            }
+        }
+
         /// <summary>Veriyi parçalara bölerek gönderir. Yeni bir aktarım başlarsa eskisi yarıda bırakılır.</summary>
-        private bool SendBlob(string kind, string mime, byte[] data)
+        private bool SendBlob(string kind, string mime, byte[] data, string name)
         {
             int id = Interlocked.Increment(ref _sendId);
             int chunks = (data.Length + ChunkBytes - 1) / ChunkBytes;
             string hash;
             using (var sha = SHA256.Create()) hash = ToHex(sha.ComputeHash(data));
 
-            if (!_net.SendRaw(Json.Obj("t", "blob_begin", "id", id, "kind", kind, "mime", mime, "size", data.Length, "chunks", chunks)))
+            string begin = name == null
+                ? Json.Obj("t", "blob_begin", "id", id, "kind", kind, "mime", mime, "size", data.Length, "chunks", chunks)
+                : Json.Obj("t", "blob_begin", "id", id, "kind", kind, "mime", mime, "size", data.Length, "chunks", chunks, "name", name);
+            if (!_net.SendRaw(begin))
                 return false;
             for (int i = 0; i < chunks; i++)
             {
@@ -189,12 +255,18 @@ namespace Gecit
                     _incoming = null;
                     if (!_settings.ClipboardSync || !_settings.ImageClipboard) return true;
                     double id, size, chunks;
-                    if (Json.GetString(msg, "kind") != "clip-image" || Json.GetString(msg, "mime") != "image/png") return true;
+                    string kind = Json.GetString(msg, "kind");
+                    if (kind == "clip-image") { if (Json.GetString(msg, "mime") != "image/png") return true; }
+                    else if (kind != "clip-file") return true; // bilinmeyen tür yok sayılır
                     if (!Json.TryGetNumber(msg, "id", out id) || !Json.TryGetNumber(msg, "size", out size) || !Json.TryGetNumber(msg, "chunks", out chunks)) return true;
                     if (size < 8 || size > MaxBlobBytes || size != Math.Floor(size)) return true;
                     int expected = ((int)size + ChunkBytes - 1) / ChunkBytes;
                     if ((int)chunks != expected) return true;
-                    _incoming = new Incoming { Id = id, Data = new byte[(int)size], Chunks = expected, StartedAt = NowMs };
+                    _incoming = new Incoming
+                    {
+                        Kind = kind, Name = Json.GetString(msg, "name"), Id = id,
+                        Data = new byte[(int)size], Chunks = expected, StartedAt = NowMs,
+                    };
                     return true;
                 }
                 case "blob_chunk":
@@ -231,14 +303,71 @@ namespace Gecit
                     using (var sha = SHA256.Create()) hash = ToHex(sha.ComputeHash(incoming.Data));
                     if (!string.Equals(hash, Json.GetString(msg, "sha256"), StringComparison.OrdinalIgnoreCase))
                     {
-                        _log("Gelen görsel doğrulanamadı, panoya yazılmadı.");
+                        _log("Gelen veri doğrulanamadı, panoya yazılmadı.");
                         return true;
                     }
-                    PutImage(incoming.Data);
+                    if (incoming.Kind == "clip-file") PutFile(incoming.Name, incoming.Data);
+                    else PutImage(incoming.Data);
                     return true;
                 }
             }
             return false;
+        }
+
+        // Ağdan gelen dosya adı güvenli hale getirilir: klasör bileşeni, geçersiz karakter ve
+        // Windows'un ayrılmış aygıt adları (CON, NUL ...) temizlenir.
+        internal static string SafeFileName(string name)
+        {
+            name = (name ?? "").Replace('\\', '/');
+            int slash = name.LastIndexOf('/');
+            if (slash >= 0) name = name.Substring(slash + 1);
+            var sb = new StringBuilder();
+            char[] invalid = Path.GetInvalidFileNameChars();
+            foreach (char c in name)
+            {
+                if (c < 0x20 || Array.IndexOf(invalid, c) >= 0) continue;
+                sb.Append(c);
+            }
+            name = sb.ToString().Trim(' ', '.');
+            if (name.Length > 120)
+            {
+                string ext = Path.GetExtension(name);
+                if (ext.Length > 16) ext = "";
+                name = name.Substring(0, 120 - ext.Length) + ext;
+            }
+            if (name.Length == 0) name = "dosya";
+            string stem = Path.GetFileNameWithoutExtension(name).ToUpperInvariant();
+            string[] reserved = { "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+                "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9" };
+            if (Array.IndexOf(reserved, stem) >= 0) name = "_" + name;
+            return name;
+        }
+
+        // Gelen dosya "Gelen" klasörüne yazılır ve panoya dosya olarak konur: Gezgin'de Ctrl+V ile yapıştırılır.
+        // Dosya hiçbir zaman çalıştırılmaz ya da açılmaz.
+        private void PutFile(string name, byte[] data)
+        {
+            if (!_settings.ImageClipboard) return;
+            try
+            {
+                string safe = SafeFileName(name);
+                string dir = Path.Combine(IncomingFolder, DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
+                Directory.CreateDirectory(dir);
+                string path = Path.Combine(dir, safe);
+                File.WriteAllBytes(path, data);
+
+                var files = new System.Collections.Specialized.StringCollection { path };
+                var obj = new DataObject();
+                obj.SetFileDropList(files);
+                Clipboard.SetDataObject(obj, true, 8, 60);
+                _sequence = GetClipboardSequenceNumber(); // kendi yazdığımızı geri gönderme
+                _lastText = "";
+                _log("Karşıdan gelen dosya panoya alındı: " + safe + " (" + Math.Max(1, data.Length / 1024) + " KB) — Ctrl+V ile yapıştırılabilir.");
+            }
+            catch (Exception ex)
+            {
+                _log("Gelen dosya kaydedilemedi: " + ex.Message);
+            }
         }
 
         private void PutImage(byte[] png)

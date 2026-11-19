@@ -12,6 +12,9 @@ const { sendBlob, BlobReceiver, isBlobMessage } = require('../src/blob');
 // --send-image=<png>: bağlanınca bu PNG'yi pano görseli olarak gönderir
 // --save-image=<dosya>: karşıdan gelen pano görselini bu dosyaya yazar
 const option = (name) => (process.argv.find((a) => a.startsWith(`--${name}=`)) || '').split('=').slice(1).join('=');
+// --send-file=<dosya> [--send-file-name=<ad>]: bağlanınca dosyayı pano dosyası olarak gönderir
+const sendFile = option('send-file');
+const sendFileName = option('send-file-name');
 const sendImage = option('send-image');
 const saveImage = option('save-image');
 const blobReceiver = new BlobReceiver();
@@ -41,7 +44,7 @@ client.on('message', (m) => {
     if (blob) {
       const hash = crypto.createHash('sha256').update(blob.data).digest('hex');
       received.push('blob');
-      console.log(`[görsel] ${blob.kind} ${blob.mime} ${blob.data.length} bayt sha256=${hash}`);
+      console.log(`[görsel] ${blob.kind} ${blob.mime} ${blob.data.length} bayt sha256=${hash}${blob.name ? ' ad=' + blob.name : ''}`);
       if (saveImage) fs.writeFileSync(saveImage, blob.data);
     }
     return;
@@ -51,14 +54,20 @@ client.on('message', (m) => {
 });
 client.on('connected', (peer) => {
   console.log('[bağlandı]', JSON.stringify(peer));
-  client.send({ t: 'info', screen: { w: 1512, h: 982 }, kb: 'iso', caps: ['blob'] });
+  client.send({ t: 'info', screen: { w: 1512, h: 982 }, kb: 'iso', caps: ['blob', 'file'] });
+  if (sendFile) {
+    // Dosya panosu: dosya, verilen adla gönderilir (ad güvenliği alıcıda sınanır)
+    const data = fs.readFileSync(sendFile);
+    const ok = sendBlob((m) => client.send(m), 'clip-file', 'application/octet-stream', data, sendFileName || path.basename(sendFile));
+    console.log(`[dosya gönderildi] ${ok} ${data.length} bayt`);
+  }
   if (sendImage) {
     const data = fs.readFileSync(sendImage);
     const ok = sendBlob((m) => client.send(m), 'clip-image', 'image/png', data);
     console.log(`[görsel gönderildi] ${ok} ${data.length} bayt sha256=${crypto.createHash('sha256').update(data).digest('hex')}`);
   }
   // Görsel gönderiliyorsa metin gönderilmez (aksi halde metin panodaki görselin üzerine yazar)
-  if (!sendImage) client.send({ t: 'clip', text: 'merhaba-sunucu-ığüşöç' });
+  if (!sendImage && !sendFile) client.send({ t: 'clip', text: 'merhaba-sunucu-ığüşöç' });
   client.send({ t: 'return', edge: 'left', ratio: 0.5 });
   if (once) {
     setTimeout(() => {

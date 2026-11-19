@@ -497,7 +497,7 @@ namespace Gecit
 
             cy = ToggleRow(g, x, cy, w, "Ctrl ↔ Cmd Eşleme", "Kopyala/yapıştır kısayollarını Mac'e uyarla", s.SwapCtrlCmd, () => _app.SetSwapCtrlCmd(!s.SwapCtrlCmd));
             cy = ToggleRow(g, x, cy, w, "Ortak Pano", "Metin kopyala-yapıştır eşitleme", s.ClipboardSync, () => _app.SetClipboardSync(!s.ClipboardSync));
-            cy = ToggleRow(g, x, cy, w, "Görsel Pano", "Ekran görüntüleri ve görseller de eşitlensin", s.ImageClipboard && s.ClipboardSync, () => _app.SetImageClipboard(!s.ImageClipboard));
+            cy = ToggleRow(g, x, cy, w, "Görsel ve Dosya Panosu", "Ekran görüntüsü, görsel ve tek dosya (16 MB)", s.ImageClipboard && s.ClipboardSync, () => _app.SetImageClipboard(!s.ImageClipboard));
             cy = ToggleRow(g, x, cy, w, "Köşe Koruması", "Ekran köşelerinde yanlışlıkla geçişi önle", s.CornerGuard, () => _app.SetCornerGuard(!s.CornerGuard));
             cy = ToggleRow(g, x, cy, w, "Tam Ekranda Bekle", "Oyun veya tam ekran video açıkken geçme", s.SkipFullscreen, () => _app.SetSkipFullscreen(!s.SkipFullscreen));
             cy = ToggleRow(g, x, cy, w, "Kısayolla Geçiş", "Ctrl + Alt + ok tuşu ile ekran değiştir", s.Hotkeys, () => _app.SetHotkeys(!s.Hotkeys));

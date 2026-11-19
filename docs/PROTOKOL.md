@@ -127,7 +127,28 @@ ekleri bildirir. Karşı taraf bir eki bildirmediyse o eke ait mesajlar **gönde
 - Gönderen, girdi olayları gecikmesin diye parçaları kuyruğu doldurmadan gönderir.
 - Pano kuralı: panoda metin varsa `clip` (metin) gider; metin yoksa ve görsel varsa `blob` gider.
   Bir taraf karşıdan aldığı içeriği panoya yazdığında bunu **geri göndermez**.
-- `kind` ileride başka türler için ayrılmıştır (ör. dosya); bilinmeyen `kind` yok sayılır.
+- Bilinmeyen `kind` yok sayılır.
+
+**`"file"` — dosya panosu.** Bir tarafta kopyalanan **tek dosya** karşıda yapıştırılabilir. Aynı
+`blob_*` mesajları kullanılır; yalnızca `blob_begin` farklıdır:
+
+```json
+{"t":"blob_begin","id":7,"kind":"clip-file","mime":"application/octet-stream","size":700000,"chunks":3,"name":"rapor.pdf"}
+```
+
+- Yalnızca karşı taraf `caps` içinde `"file"` bildirdiyse gönderilir. Boyut sınırı aynıdır (16 MiB).
+- Klasörler ve çoklu seçim gönderilmez.
+- Pano önceliği: metin → dosya → görsel.
+- **Alıcı `name` alanına güvenmez:** klasör bileşenleri (`/`, `\`, `..`), denetim karakterleri ve
+  dosya sisteminde geçersiz karakterler atılır, uzunluk sınırlanır (120), boşsa `dosya` kullanılır,
+  Windows'ta ayrılmış aygıt adlarının (CON, NUL, COM1 …) önüne `_` konur.
+- Alıcı dosyayı kendi geçici "Gelen" klasöründe her aktarım için ayrı bir alt klasöre yazar ve panoya
+  **dosya başvurusu** olarak koyar (Windows: dosya bırakma listesi; macOS: dosya URL'si). Dosya
+  asla açılmaz ya da çalıştırılmaz. Bir günden eski gelen dosyalar silinir.
+
+Başvuru: `native/win/app/ClipboardSync.cs` (`SafeFileName`, `PutFile`); sınama:
+`test/clip-image-test.ps1` (13/13, kötü niyetli ad dahil) ve
+`node test/interop-client.js <ip> <port> --send-file=<dosya> [--send-file-name=<ad>]`.
 
 Başvuru: `src/blob.js` (JS), `native/win/app/ClipboardSync.cs` (C#).
 Sınama: `pwsh test/clip-image-test.ps1 -Exe <Gecit.exe>`; istemci tarafı için

@@ -307,9 +307,9 @@ namespace Gecit
         private void SendScreenInfo()
         {
             if (!Net.IsConnected) return;
-            // caps: desteklenen protokol ekleri ("blob" = görsel pano aktarımı)
+            // caps: desteklenen protokol ekleri ("blob" = görsel pano, "file" = dosya panosu)
             Net.SendRaw(Json.Obj("t", "info", "screen", new Json.Raw(Json.Obj("w", LocalW, "h", LocalH)),
-                "kb", "ansi", "caps", new Json.Raw("[\"blob\"]")));
+                "kb", "ansi", "caps", new Json.Raw("[\"blob\",\"file\"]")));
             SendLayout();
         }
 
@@ -431,7 +431,9 @@ namespace Gecit
                     RemoteIsIso = Json.GetString(msg, "kb") == "iso";
                     object caps;
                     msg.TryGetValue("caps", out caps);
-                    _clip.PeerSupportsBlob = caps is object[] list && Array.IndexOf(list, "blob") >= 0;
+                    var list = caps as object[];
+                    _clip.PeerSupportsBlob = list != null && Array.IndexOf(list, "blob") >= 0;
+                    _clip.PeerSupportsFile = list != null && Array.IndexOf(list, "file") >= 0;
                     var screen = Json.GetObject(msg, "screen");
                     double w, h;
                     if (Json.TryGetNumber(screen, "w", out w) && Json.TryGetNumber(screen, "h", out h)

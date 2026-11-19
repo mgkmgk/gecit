@@ -64,6 +64,31 @@ try {
   [System.Windows.Forms.Clipboard]::SetText('gorselden-sonra-metin-ığüşöç')
   Start-Sleep 2
   Check 'Görselden sonra metin de gidiyor' ([bool](Select-String -Path $clientLog -Pattern 'gorselden-sonra-metin' -Quiet))
+
+  # --- 4) Dosya panosu, Windows -> istemci: Gezgin'de kopyalanmış gibi panoya tek dosya konur
+  $fileOut = Join-Path $data 'rapor ığüşöç.bin'
+  $bytes = New-Object byte[] 700000; (New-Object System.Random 7).NextBytes($bytes); [System.IO.File]::WriteAllBytes($fileOut, $bytes)
+  $list = New-Object System.Collections.Specialized.StringCollection; [void]$list.Add($fileOut)
+  [System.Windows.Forms.Clipboard]::SetFileDropList($list)
+  Start-Sleep 4
+  Check 'İstemci Windows panosundaki dosyayı aldı (700000 bayt, adıyla)' ([bool](Select-String -Path $clientLog -Pattern 'clip-file application/octet-stream 700000 bayt .*ad=rapor ığüşöç\.bin' -Quiet))
+  Stop-Process -Id $client.Id -Force -ErrorAction SilentlyContinue; $client = $null; Start-Sleep 1
+
+  # --- 5) Dosya panosu, istemci -> Windows: kötü niyetli bir adla gönderilir; ad temizlenmeli,
+  #        dosya yalnızca "Gelen" klasörüne yazılmalı ve panoya dosya olarak konmalı
+  $fileIn = Join-Path $data 'kaynak.bin'
+  $bytes2 = New-Object byte[] 300000; (New-Object System.Random 11).NextBytes($bytes2); [System.IO.File]::WriteAllBytes($fileIn, $bytes2)
+  $out5 = & node (Join-Path $PSScriptRoot 'interop-client.js') 127.0.0.1 $Port --once "--send-file=$fileIn" '--send-file-name=..\..\kotu/../CON.txt' 2>&1
+  Check 'İstemci dosya gönderdi' ($LASTEXITCODE -eq 0) (($out5 | Select-String 'dosya gönderildi') -join '')
+  Start-Sleep 1
+  $drop = [System.Windows.Forms.Clipboard]::GetFileDropList()
+  $got = if ($drop.Count -eq 1) { $drop[0] } else { '' }
+  Check 'Windows panosunda tek dosya var' ($drop.Count -eq 1) $got
+  $incoming = Join-Path $data 'Gelen'
+  Check 'Dosya yalnızca Gelen klasörüne yazıldı (klasör dışına çıkılmadı)' ($got -and (Split-Path (Split-Path $got -Parent) -Parent) -eq $incoming) $got
+  Check 'Ayrılmış aygıt adı temizlendi (CON.txt → _CON.txt)' ((Split-Path $got -Leaf) -eq '_CON.txt') (Split-Path $got -Leaf)
+  Check 'Dosya içeriği aynı' ($got -and (Get-FileHash $got).Hash -eq (Get-FileHash $fileIn).Hash)
+  Check 'Veri klasörünün dışında "kotu" adlı bir şey oluşmadı' (-not (Test-Path (Join-Path (Split-Path $data -Parent) 'kotu')))
 }
 finally {
   if ($client) { Stop-Process -Id $client.Id -Force -ErrorAction SilentlyContinue }

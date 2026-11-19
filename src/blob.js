@@ -12,11 +12,13 @@ let nextId = 1;
  * @param {(msg: object) => boolean} send Şifreli kanala mesaj gönderen fonksiyon
  * @returns {boolean} Gönderildiyse true
  */
-function sendBlob(send, kind, mime, data) {
+function sendBlob(send, kind, mime, data, name) {
   if (!Buffer.isBuffer(data) || data.length === 0 || data.length > MAX_BLOB_BYTES) return false;
   const id = nextId++;
   const chunks = Math.ceil(data.length / CHUNK_BYTES);
-  if (!send({ t: 'blob_begin', id, kind, mime, size: data.length, chunks })) return false;
+  const begin = { t: 'blob_begin', id, kind, mime, size: data.length, chunks };
+  if (typeof name === 'string' && name) begin.name = name; // dosya panosu (kind: "clip-file")
+  if (!send(begin)) return false;
   for (let i = 0; i < chunks; i++) {
     send({ t: 'blob_chunk', id, i, data: data.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES).toString('base64') });
   }
@@ -43,6 +45,8 @@ class BlobReceiver {
       if (chunks !== Math.ceil(size / CHUNK_BYTES)) return null;
       this.current = {
         id, kind: msg.kind.slice(0, 32), mime: msg.mime.slice(0, 64),
+        // Ad yalnızca bilgi amaçlıdır; dosyaya yazan taraf ayrıca güvenli hale getirmelidir
+        name: typeof msg.name === 'string' ? msg.name.slice(0, 255) : '',
         data: Buffer.alloc(size), chunks, next: 0, offset: 0, startedAt: Date.now(),
       };
       return null;
@@ -72,7 +76,7 @@ class BlobReceiver {
       if (cur.next !== cur.chunks || cur.offset !== cur.data.length) return null;
       const hash = crypto.createHash('sha256').update(cur.data).digest('hex');
       if (typeof msg.sha256 !== 'string' || msg.sha256.toLowerCase() !== hash) return null;
-      return { kind: cur.kind, mime: cur.mime, data: cur.data };
+      return { kind: cur.kind, mime: cur.mime, name: cur.name, data: cur.data };
     }
     return null;
   }
