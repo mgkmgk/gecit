@@ -22,7 +22,33 @@
 
 ---
 
-## Kurulum ve Çalıştırma
+## Yerel uygulamalar (Electron'suz)
+
+Geçit, Electron yerine işletim sisteminin kendi araçlarıyla yazılmış yerel uygulamalara taşınıyor.
+Çalışırken harici hiçbir şey gerekmez; iki sürüm de aynı protokolü ([docs/PROTOKOL.md](docs/PROTOKOL.md))
+konuşur ve Electron sürümüyle karşılıklı çalışır.
+
+| | Windows | macOS |
+|---|---|---|
+| Kaynak | `native/win/app/` (C#, .NET Framework 4.8) | `native/mac/app/` (Swift, AppKit, CryptoKit) |
+| Rol | Sunucu (fare ve klavyenin sahibi) | İstemci |
+| Boyut | tek dosya, ~115 KB | — |
+| Paket | `pwsh native/win/app/paketle.ps1` → `dist/windows/` | `native/mac/app/build.sh` → `.app` + `.dmg` |
+
+Yerel Windows uygulamasındaki ek özellikler:
+- **Görsel pano:** Mac'te alınan ekran görüntüsü Windows'ta `Ctrl+V` ile yapıştırılır; tersi de geçerlidir.
+- **Klavye düzeni uyumu:** Windows hangi karakteri yazacaksa Mac'e o karakter gider (Türkçe Q, AltGr dahil).
+- **Kısayolla geçiş:** `Ctrl + Alt + ok tuşu` (uzak ekranın yönü) ile geç, ters okla geri dön.
+- **Yanlışlıkla geçişi önleme:** Pencere sürüklerken, ekran köşelerinde ve tam ekran uygulama öndeyken geçmez.
+- **Kendi kurulum programı:** `GecitKurulum.exe` yönetici yetkisi istemeden kurar; Ayarlar → Uygulamalar'dan kaldırılır.
+- **Günlük:** `%LOCALAPPDATA%\Gecit\gecit.log` (pano içeriği ve tuşlar asla yazılmaz).
+
+Sınamalar: `npm run test:net`, `pwsh test/clip-image-test.ps1 -Exe <Gecit.exe>`,
+`pwsh test/ui-test.ps1 -Exe <Gecit.exe>`, `npx electron test/electron-clip-test.js`.
+
+---
+
+## Electron sürümü — Kurulum ve Çalıştırma
 
 ### 1. Windows Bilgisayarda (Ana PC / Sunucu)
 ```powershell

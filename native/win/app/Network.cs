@@ -242,12 +242,37 @@ namespace Gecit
         private void SendBeacon()
         {
             if (!_running || _udp == null) return;
+            byte[] payload = Encoding.UTF8.GetBytes(Json.Obj(
+                "app", "gecit", "v", ProtocolVersion, "id", DeviceId, "name", DeviceName,
+                "platform", "win32", "role", "host", "port", DataPort));
             try
             {
-                byte[] payload = Encoding.UTF8.GetBytes(Json.Obj(
-                    "app", "gecit", "v", ProtocolVersion, "id", DeviceId, "name", DeviceName,
-                    "platform", "win32", "role", "host", "port", DataPort));
                 _udp.Send(payload, payload.Length, new IPEndPoint(IPAddress.Broadcast, DiscoveryPort));
+            }
+            catch { }
+
+            // Birden çok ağ arayüzü olan bilgisayarlarda (sanal anahtarlar, VPN, Wi-Fi + kablo) genel
+            // yayın yalnızca tek arayüzden çıkar. Her yerel ağ arayüzünden o ağın yayın adresine de gönderilir.
+            try
+            {
+                foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    foreach (UnicastIPAddressInformation addr in nic.GetIPProperties().UnicastAddresses)
+                    {
+                        if (addr.Address.AddressFamily != AddressFamily.InterNetwork || !IsLanAddress(addr.Address) || addr.IPv4Mask == null) continue;
+                        byte[] ip = addr.Address.GetAddressBytes(), mask = addr.IPv4Mask.GetAddressBytes();
+                        if (ip[0] == 127) continue;
+                        var broadcast = new byte[4];
+                        for (int i = 0; i < 4; i++) broadcast[i] = (byte)(ip[i] | ~mask[i]);
+                        try
+                        {
+                            using (var udp = new UdpClient(new IPEndPoint(addr.Address, 0)) { EnableBroadcast = true })
+                                udp.Send(payload, payload.Length, new IPEndPoint(new IPAddress(broadcast), DiscoveryPort));
+                        }
+                        catch { }
+                    }
+                }
             }
             catch { }
         }

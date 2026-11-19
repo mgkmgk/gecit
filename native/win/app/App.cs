@@ -98,6 +98,8 @@ namespace Gecit
             _clip = new ClipboardSync(Net, S, Log);
 
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+            SystemEvents.SessionSwitch += OnSessionSwitch;
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
             // --- Başlat
             if (!_hook.Start())
@@ -223,6 +225,19 @@ namespace Gecit
                 SyncHook();
                 Refresh();
             }, null);
+        }
+
+        // Ekran kilitlenince ya da bilgisayar uykuya geçerken kontrol karşıda kalmasın
+        private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            if (e.Reason == SessionSwitchReason.SessionLock || e.Reason == SessionSwitchReason.ConsoleDisconnect)
+                _ui.Post(_ => { if (_remoteActive) ForceLocal(); }, null);
+        }
+
+        private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Suspend)
+                _ui.Post(_ => { if (_remoteActive) ForceLocal(); }, null);
         }
 
         public static bool IsVertical(string edge) => edge == "left" || edge == "right";
@@ -518,6 +533,8 @@ namespace Gecit
             if (IsDisposed) return;
             IsDisposed = true;
             SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+            SystemEvents.SessionSwitch -= OnSessionSwitch;
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             try { _clip.Dispose(); } catch { }
             try { _hook.Dispose(); } catch { }
             try { Net.Dispose(); } catch { }
