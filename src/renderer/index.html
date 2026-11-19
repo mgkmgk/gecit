@@ -94,6 +94,13 @@
 
     <!-- Sağ: Bağlantı ve Ayarlar -->
     <aside class="control-panel">
+      <!-- Sekmeler: içerik sabit pencereye kaydırmadan sığar -->
+      <div class="segmented panel-tabs" role="tablist">
+        <button id="tabConn" class="seg-btn active" role="tab" aria-selected="true">Bağlantı</button>
+        <button id="tabSettings" class="seg-btn" role="tab" aria-selected="false">Ayarlar</button>
+      </div>
+
+      <div id="pageConn" class="tab-page">
       <!-- Mod Seçici -->
       <div class="card">
         <div class="card-title">Cihaz Rolü</div>
@@ -149,8 +156,10 @@
           <div class="empty-peers">Henüz eşleşmiş cihaz yok.</div>
         </div>
       </div>
+      </div>
 
       <!-- Ayarlar -->
+      <div id="pageSettings" class="tab-page hidden">
       <div class="card">
         <div class="card-title">Ayarlar</div>
 
@@ -201,6 +210,7 @@
           </div>
           <input type="range" id="rngDelay" min="0" max="250" step="25" value="0" />
         </div>
+      </div>
       </div>
     </aside>
   </main>

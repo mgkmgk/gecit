@@ -401,6 +401,19 @@ function renderState(s) {
   els.delayVal.textContent = `${s.edgeDelayMs ?? 0} ms`;
 }
 
+// --- Sağ panel sekmeleri ---
+function selectTab(name) {
+  const settings = name === 'settings';
+  $('pageConn').classList.toggle('hidden', settings);
+  $('pageSettings').classList.toggle('hidden', !settings);
+  $('tabConn').classList.toggle('active', !settings);
+  $('tabSettings').classList.toggle('active', settings);
+  $('tabConn').setAttribute('aria-selected', String(!settings));
+  $('tabSettings').setAttribute('aria-selected', String(settings));
+}
+$('tabConn').addEventListener('click', () => selectTab('conn'));
+$('tabSettings').addEventListener('click', () => selectTab('settings'));
+
 // --- Event Listeners ---
 $('btnMin').addEventListener('click', () => window.gecit.minimize());
 $('btnTray').addEventListener('click', () => window.gecit.closeToTray());

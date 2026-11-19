@@ -502,8 +502,30 @@ body.role-host .monitor.remote.dragging {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.panel-tabs {
+  flex-shrink: 0;
+}
+
+.tab-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+/* Çok sayıda cihaz olursa yalnızca liste kendi içinde kayar */
+#trustedList {
+  max-height: 150px;
   overflow-y: auto;
-  padding-right: 2px;
+}
+
+#peersList {
+  max-height: 120px;
+  overflow-y: auto;
 }
 
 .card {
