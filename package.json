@@ -6,6 +6,8 @@
   "scripts": {
     "start": "electron .",
     "build:win-agent": "powershell -ExecutionPolicy Bypass -Command \"& 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe' /nologo /optimize+ /target:exe /out:native\\win\\GecitWinAgent.exe native\\win\\GecitWinAgent.cs\"",
+    "build:win-app": "dotnet build native/win/app/Gecit.csproj -c Release -nologo",
+    "test:net": "node test/net-test.js src/network.js",
     "build:mac-agent": "swiftc -O native/mac/GecitMacAgent.swift -o native/mac/GecitMacAgent"
   },
   "keywords": [

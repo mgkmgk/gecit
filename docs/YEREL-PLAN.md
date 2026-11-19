@@ -67,5 +67,11 @@ Sınama: `node test/interop-client.js 127.0.0.1 <port> <pin>` ve gerçek Mac (El
 
 Bu bölümü her oturum kendi satırı için günceller.
 
-- Windows: başladı — bkz. `native/win/app/`
-- macOS: bekliyor
+- **Windows:** ilk sürüm hazır — `native/win/app/` (derleme: `npm run build:win-app`, çıktı
+  `native/win/app/bin/Release/Gecit.exe`, tek dosya ~100 KB, .NET Framework 4.8).
+  - Sınandı: JS başvuru istemcisiyle eşleşme (`pair`), hatalı PIN reddi, PIN'siz yeniden bağlanma
+    (`trusted`), şifreli mesajlar iki yönde, hatırlanan cihazların DPAPI ile saklanması, pencere çizimi.
+  - Henüz sınanmadı: gerçek Mac ile fare/klavye aktarımı (kancalar Electron sürümündeki motorun
+    birebir taşınmış hali), tepsi menüsü, ayarlar sekmesi, yerleşim sürükleme.
+  - Sınama ortamı: `GECIT_PORT` ve `GECIT_DATA_DIR` ortam değişkenleri (ayrı port / veri klasörü).
+- **macOS:** bekliyor
