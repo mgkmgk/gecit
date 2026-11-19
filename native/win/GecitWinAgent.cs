@@ -80,6 +80,27 @@ namespace GecitWinAgent
         private static bool _ctrlDown = false;
         private static bool _altDown = false;
 
+        // Klavye düzeni çevirisi için tuş durumu (yakalama sırasında tuşlar sisteme
+        // ulaşmadığından durum burada izlenir)
+        private const int VK_SHIFT = 0x10;
+        private const int VK_CONTROL = 0x11;
+        private const int VK_MENU = 0x12;
+        private const int VK_CAPITAL = 0x14;
+        private const int VK_LSHIFT = 0xA0;
+        private const int VK_RSHIFT = 0xA1;
+        private const int VK_LWIN = 0x5B;
+        private const int VK_RWIN = 0x5C;
+        private const uint ALTGR_FAKE_CTRL_SCAN = 0x21D; // AltGr'nin ürettiği sahte Sol Ctrl
+
+        private static bool _lShift, _rShift, _lCtrl, _rCtrl, _lAlt, _rAlt, _lWin, _rWin;
+        private static bool _fakeCtrl = false;
+        private static bool _altGr = false;
+        private static bool _capsOn = false;
+        private static bool _capsHeld = false;
+        private static readonly bool[] _suppressUp = new bool[256];
+        private static readonly byte[] _keyState = new byte[256];
+        private static readonly char[] _charBuf = new char[16];
+
         private static readonly object _writeLock = new object();
 
         [StructLayout(LayoutKind.Sequential)]
@@ -226,6 +247,71 @@ namespace GecitWinAgent
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int ToUnicodeEx(uint wVirtKey, uint wScanCode, byte[] lpKeyState,
+            [Out] char[] pwszBuff, int cchBuff, uint wFlags, IntPtr dwhkl);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetKeyboardLayout(uint idThread);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        private static extern short GetKeyState(int nVirtKey);
+
+        // Basılan tuşun, Windows'un etkin klavye düzeninde ürettiği karakter(ler)i bulur.
+        // Dönüş: >0 karakter var (hex'te), 0 karakter yok, <0 ölü tuş (sonraki tuşla birleşecek).
+        // Olaylar hiçbir uygulamaya ulaşmadığı için ölü tuş durumu yalnızca bu iş parçacığında tutulur.
+        private static int TranslateKey(int vk, uint scan, out string hex)
+        {
+            hex = "";
+            Array.Clear(_keyState, 0, _keyState.Length);
+            if (_lShift || _rShift)
+            {
+                _keyState[VK_SHIFT] = 0x80;
+                if (_lShift) _keyState[VK_LSHIFT] = 0x80;
+                if (_rShift) _keyState[VK_RSHIFT] = 0x80;
+            }
+            if (_capsOn) _keyState[VK_CAPITAL] = 0x01;
+            if (_altGr)
+            {
+                _keyState[VK_CONTROL] = 0x80;
+                _keyState[VK_MENU] = 0x80;
+                _keyState[VK_LCONTROL] = 0x80;
+                _keyState[VK_RMENU] = 0x80;
+            }
+
+            IntPtr layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero));
+            int n = ToUnicodeEx((uint)vk, scan, _keyState, _charBuf, _charBuf.Length, 0, layout);
+            if (n <= 0) return n;
+
+            n = Math.Min(n, _charBuf.Length);
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(n * 5);
+            for (int i = 0; i < n; i++)
+            {
+                char c = _charBuf[i];
+                // Denetim karakterleri (Enter, Tab, Backspace...) metin olarak gönderilmez
+                if (c < 0x20 || c == 0x7F) { hex = ""; return 1; }
+                if (i > 0) sb.Append('.');
+                sb.Append(((int)c).ToString("X4", CultureInfo.InvariantCulture));
+            }
+            hex = sb.ToString();
+            return n;
+        }
+
+        private static bool IsModifierKey(int vk)
+        {
+            return vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU
+                || vk == VK_LSHIFT || vk == VK_RSHIFT
+                || vk == VK_LCONTROL || vk == VK_RCONTROL
+                || vk == VK_LMENU || vk == VK_RMENU
+                || vk == VK_LWIN || vk == VK_RWIN;
+        }
 
         private static uint _mainThreadId;
 
@@ -423,6 +509,10 @@ namespace GecitWinAgent
             {
                 RefreshScreenMetrics();
                 SetCursorPos(_anchorX, _anchorY);
+                // Caps Lock'un o anki durumunu al; yakalama boyunca burada izlenecek
+                _capsOn = (GetKeyState(VK_CAPITAL) & 1) != 0;
+                _capsHeld = false;
+                Array.Clear(_suppressUp, 0, _suppressUp.Length);
                 _capturing = true;
             }
             else
@@ -587,6 +677,28 @@ namespace GecitWinAgent
                 if (vk == VK_LCONTROL || vk == VK_RCONTROL) _ctrlDown = isDown;
                 if (vk == VK_LMENU || vk == VK_RMENU) _altDown = isDown;
 
+                // Değiştirici tuş durumunu her zaman izle (yakalama başladığında doğru olsun).
+                // AltGr, Windows'ta "sahte Sol Ctrl + Sağ Alt" olarak gelir; gerçek Ctrl'den ayırt edilir.
+                bool isExtended = (info.flags & 0x01) != 0;
+                bool fakeCtrl = (vk == VK_LCONTROL && info.scanCode == ALTGR_FAKE_CTRL_SCAN);
+                bool wasAltGr = _altGr;
+                if (isDown || isUp)
+                {
+                    if (fakeCtrl) _fakeCtrl = isDown;
+                    else if (vk == VK_LCONTROL) _lCtrl = isDown;
+                    else if (vk == VK_RCONTROL) _rCtrl = isDown;
+                    else if (vk == VK_LSHIFT) _lShift = isDown;
+                    else if (vk == VK_RSHIFT) _rShift = isDown;
+                    else if (vk == VK_LMENU) _lAlt = isDown;
+                    else if (vk == VK_RMENU)
+                    {
+                        _altGr = isDown && _fakeCtrl;
+                        _rAlt = isDown && !_fakeCtrl;
+                    }
+                    else if (vk == VK_LWIN) _lWin = isDown;
+                    else if (vk == VK_RWIN) _rWin = isDown;
+                }
+
                 // Emergency Escape: Ctrl + Alt + Esc
                 if (_capturing && isDown && vk == VK_ESCAPE && _ctrlDown && _altDown)
                 {
@@ -598,7 +710,43 @@ namespace GecitWinAgent
 
                 if (_capturing && (isDown || isUp))
                 {
-                    Emit("KB|" + vk + "|" + info.scanCode + "|" + (isDown ? "1" : "0"));
+                    int slot = vk & 0xFF;
+
+                    // AltGr karşıya Cmd+Option olarak gitmemeli: iki bileşeni de iletilmez,
+                    // AltGr ile yazılan karakter (@, €, # ...) doğrudan metin olarak gönderilir.
+                    if (fakeCtrl) return (IntPtr)1;
+                    if (vk == VK_RMENU && (isDown ? _altGr : wasAltGr)) return (IntPtr)1;
+
+                    if (isUp && _suppressUp[slot])
+                    {
+                        _suppressUp[slot] = false;
+                        return (IntPtr)1;
+                    }
+
+                    string text = "";
+                    if (vk == VK_CAPITAL)
+                    {
+                        if (isDown && !_capsHeld) _capsOn = !_capsOn;
+                        _capsHeld = isDown;
+                    }
+                    else if (isDown && !IsModifierKey(vk))
+                    {
+                        // Ctrl / Win / Alt basılıyken tuş bir kısayoldur: karakter gönderilmez
+                        bool shortcut = _lCtrl || _rCtrl || _lWin || _rWin || _lAlt || _rAlt;
+                        if (!shortcut)
+                        {
+                            int n = TranslateKey(vk, info.scanCode, out text);
+                            // Ölü tuş (^ ~ ´ ...) ya da AltGr ile karşılığı olmayan tuş: karşıya iletilmez
+                            if (n < 0 || (_altGr && n == 0))
+                            {
+                                _suppressUp[slot] = true;
+                                return (IntPtr)1;
+                            }
+                        }
+                    }
+
+                    Emit("KB|" + vk + "|" + info.scanCode + "|" + (isDown ? "1" : "0")
+                        + "|" + (isExtended ? "1" : "0") + "|" + text);
                     return (IntPtr)1;
                 }
             }

@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import ApplicationServices
+import Carbon
 
 // Geçit Native macOS Input Engine
 // Derleme: swiftc -O native/mac/GecitMacAgent.swift -o native/mac/GecitMacAgent
@@ -129,15 +130,24 @@ func postScroll(dx: Int32, dy: Int32) {
     }
 }
 
-func postKey(keyCode: UInt16, down: Bool) {
+// text: Windows klavye düzeninin bu tuş için ürettiği karakter(ler) (UTF-16).
+// Verilmişse olay, Mac'in klavye düzeni ne olursa olsun tam olarak bu karakteri yazar.
+func postKey(keyCode: UInt16, down: Bool, text: [UniChar]) {
     updateModifierFlag(keyCode: keyCode, down: down)
     if let ev = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(keyCode), keyDown: down) {
         ev.flags = modFlags
+        if !text.isEmpty {
+            ev.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
+        }
         ev.post(tap: .cghidEventTap)
     }
 }
 
 emit("READY|\(Int(screen.width))|\(Int(screen.height))")
+
+// Fiziksel klavye tipi (ISO/ANSI): 1'in solundaki tuş ile Sol Shift yanındaki tuşun kodları buna göre değişir
+let isISOKeyboard = Int(KBGetLayoutType(Int16(LMGetKbdType()))) == Int(kKeyboardISO)
+emit("KBTYPE|\(isISOKeyboard ? "iso" : "ansi")")
 
 while let line = readLine() {
     let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -218,7 +228,14 @@ while let line = readLine() {
     }
     else if cmd == "KB" && parts.count >= 3 {
         if let code = UInt16(parts[1]) {
-            postKey(keyCode: code, down: parts[2] == "1")
+            // parts[3]: yazılacak karakterler, noktayla ayrılmış UTF-16 hex ("0131.0041")
+            var text: [UniChar] = []
+            if parts.count >= 4 && !parts[3].isEmpty {
+                for hex in parts[3].split(separator: ".") {
+                    if let unit = UInt16(hex, radix: 16) { text.append(unit) }
+                }
+            }
+            postKey(keyCode: code, down: parts[2] == "1", text: text)
         }
     }
     else if cmd == "LEAVE" {

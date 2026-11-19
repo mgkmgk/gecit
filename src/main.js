@@ -5,7 +5,7 @@ const os = require('os');
 const net = require('net');
 const { GecitNetwork, isLanAddress } = require('./network');
 const { AgentBridge } = require('./agent-bridge');
-const { OPPOSITE_EDGE, mapWinVkToMacKeyCode } = require('./protocol');
+const { OPPOSITE_EDGE, mapWinKeyToMacKeyCode } = require('./protocol');
 
 if (process.platform === 'win32') app.setAppUserModelId('com.gecit.app');
 
@@ -36,6 +36,8 @@ const state = {
   layout: { edge: 'right', offset: 0 },
   localScreen: { w: 1920, h: 1080 },
   remoteScreen: { w: 1440, h: 900 },
+  localKeyboard: 'ansi', // bu bilgisayarın fiziksel klavye tipi (macOS motoru bildirir)
+  remoteKeyboard: 'ansi', // karşı bilgisayarın klavye tipi: 'iso' | 'ansi'
   activeTarget: 'local', // 'local' | 'remote'
   swapCtrlCmd: true,
   clipboardSync: true,
@@ -66,6 +68,16 @@ function clamp(value, min, max) {
 function toInt(value, min, max) {
   const n = Math.trunc(Number(value));
   return Number.isFinite(n) ? clamp(n, min, max) : 0;
+}
+
+// Tuşla birlikte gelen karakter: kısa olmalı ve denetim karakteri içermemeli
+function cleanKeyText(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 8) return '';
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return '';
+  }
+  return value;
 }
 
 function validScreen(s) {
@@ -172,7 +184,7 @@ function refreshLocalScreen() {
 // Bağlantı kurulunca: ekran boyutunu bildir; sunucu ayrıca yerleşimi gönderir
 function sendScreenInfo() {
   if (!network.connected) return;
-  network.send({ t: 'info', screen: state.localScreen });
+  network.send({ t: 'info', screen: state.localScreen, kb: state.localKeyboard });
   if (network.role === 'host') {
     network.send({ t: 'layout', edge: state.layout.edge, offset: state.layout.offset });
   }
@@ -351,10 +363,13 @@ function createWindow() {
       };
 
   mainWindow = new BrowserWindow({
-    width: 900,
-    height: 640,
-    minWidth: 780,
-    minHeight: 560,
+    // Sabit boyut: arayüz ve ekran çizimleri bu boyuta göre oranlanır
+    width: 1040,
+    height: 700,
+    useContentSize: true,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
     show: !startHidden,
     backgroundColor: '#0b0f17',
     icon,
@@ -502,13 +517,22 @@ agent.on('mw', ({ dx, dy }) => {
   }
 });
 
-agent.on('kb', ({ vk, down }) => {
+agent.on('kb', ({ vk, scan, extended, down, text }) => {
   if (state.activeTarget === 'remote' && network.connected) {
-    const macCode = mapWinVkToMacKeyCode(vk, state.swapCtrlCmd);
+    const macCode = mapWinKeyToMacKeyCode(vk, scan, extended, state.swapCtrlCmd, state.remoteKeyboard);
     if (macCode !== null) {
-      network.send({ t: 'kb', k: macCode, d: down ? 1 : 0 });
+      const msg = { t: 'kb', k: macCode, d: down ? 1 : 0 };
+      // c: Windows klavye düzeninin bu tuş için ürettiği karakter — Mac'te aynen yazılır
+      if (down && text) msg.c = text;
+      network.send(msg);
     }
   }
+});
+
+// macOS: fiziksel klavye tipi (ISO/ANSI) sunucuya bildirilir
+agent.on('kbtype', (type) => {
+  state.localKeyboard = type;
+  sendScreenInfo();
 });
 
 agent.on('escape', () => {
@@ -581,6 +605,7 @@ network.on('message', (msg) => {
   }
 
   if (msg.t === 'info') {
+    state.remoteKeyboard = msg.kb === 'iso' ? 'iso' : 'ansi';
     const remote = validScreen(msg.screen);
     if (remote) {
       state.remoteScreen = remote;
@@ -638,7 +663,7 @@ network.on('message', (msg) => {
     } else if (msg.t === 'mw') {
       agent.macMouseWheel(toInt(msg.dx, -12000, 12000), toInt(msg.dy, -12000, 12000));
     } else if (msg.t === 'kb') {
-      agent.macKey(toInt(msg.k, 0, 255), msg.d === 1);
+      agent.macKey(toInt(msg.k, 0, 255), msg.d === 1, msg.d === 1 ? cleanKeyText(msg.c) : '');
     }
   }
 });

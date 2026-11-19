@@ -44,12 +44,21 @@ class AgentBridge extends EventEmitter {
       const binPath = path.join(rootDir, 'native', 'mac', 'GecitMacAgent');
       const swiftPath = path.join(rootDir, 'native', 'mac', 'GecitMacAgent.swift');
 
-      if (!fs.existsSync(binPath)) {
+      let needsBuild = !fs.existsSync(binPath);
+      try {
+        // Kaynak kod motordan yeniyse (güncelleme sonrası) yeniden derle
+        if (!needsBuild) needsBuild = fs.statSync(swiftPath).mtimeMs > fs.statSync(binPath).mtimeMs;
+      } catch {}
+
+      if (needsBuild) {
         try {
           execFileSync('swiftc', ['-O', swiftPath, '-o', binPath]);
         } catch (err) {
-          this.emit('error', `macOS motoru derlenemedi (Xcode Command Line Tools gerekli): ${err.message}`);
-          return;
+          if (!fs.existsSync(binPath)) {
+            this.emit('error', `macOS motoru derlenemedi (Xcode Command Line Tools gerekli): ${err.message}`);
+            return;
+          }
+          this.emit('log', `macOS motoru yeniden derlenemedi, eski sürüm kullanılıyor: ${String(err.message).slice(0, 300)}`);
         }
       }
       this._spawnAgent(binPath, []);
@@ -111,11 +120,23 @@ class AgentBridge extends EventEmitter {
     } else if (cmd === 'MW') {
       this.emit('mw', { dx: parseInt(parts[1], 10) || 0, dy: parseInt(parts[2], 10) || 0 });
     } else if (cmd === 'KB') {
+      // parts[5]: tuşun Windows klavye düzeninde ürettiği karakter(ler), UTF-16 hex ("0131.0041")
+      let text = '';
+      if (parts[5]) {
+        text = parts[5]
+          .split('.')
+          .map((h) => String.fromCharCode(parseInt(h, 16) || 0))
+          .join('');
+      }
       this.emit('kb', {
         vk: parseInt(parts[1], 10) || 0,
         scan: parseInt(parts[2], 10) || 0,
         down: parts[3] === '1',
+        extended: parts[4] === '1',
+        text,
       });
+    } else if (cmd === 'KBTYPE') {
+      this.emit('kbtype', parts[1] === 'iso' ? 'iso' : 'ansi');
     } else if (cmd === 'ESCAPE') {
       this.emit('escape');
     } else if (cmd === 'ERROR') {
@@ -166,8 +187,11 @@ class AgentBridge extends EventEmitter {
     this.send(`MW|${dx}|${dy}`);
   }
 
-  macKey(keyCode, down) {
-    this.send(`KB|${keyCode}|${down ? 1 : 0}`);
+  // text: tuşla birlikte yazılacak karakter(ler). Hex olarak iletilir ki "|" ve satır sonu
+  // gibi karakterler motor protokolünü bozamasın.
+  macKey(keyCode, down, text = '') {
+    const hex = Array.from({ length: text.length }, (_, i) => text.charCodeAt(i).toString(16).padStart(4, '0')).join('.');
+    this.send(`KB|${keyCode}|${down ? 1 : 0}|${hex}`);
   }
 
   stop() {

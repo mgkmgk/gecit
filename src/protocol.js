@@ -123,7 +123,43 @@ const WIN_VK_TO_MAC_KEYCODE = {
   0x26: 126, // Up Arrow
 };
 
-function mapWinVkToMacKeyCode(vk, swapCtrlCmd = true) {
+// Fiziksel tuş konumu (PC tarama kodu, set 1) -> macOS CGKeyCode.
+// Harf/rakam/noktalama bloğu klavye düzeninden bağımsız olarak KONUMA göre eşlenir:
+// Windows VK kodları düzene göre değişir (Türkçe Q'da ö, ç, nokta, virgül farklı VK alır),
+// tarama kodu ise tuşun klavyedeki yerini verir. macOS tuş kodları da konum tabanlıdır.
+const SCAN_TO_MAC_KEYCODE = {
+  // Rakam sırası: 1 2 3 4 5 6 7 8 9 0 - =
+  0x02: 18, 0x03: 19, 0x04: 20, 0x05: 21, 0x06: 23, 0x07: 22,
+  0x08: 26, 0x09: 28, 0x0A: 25, 0x0B: 29, 0x0C: 27, 0x0D: 24,
+  // Üst sıra: Q W E R T Y U I O P [ ]
+  0x10: 12, 0x11: 13, 0x12: 14, 0x13: 15, 0x14: 17, 0x15: 16,
+  0x16: 32, 0x17: 34, 0x18: 31, 0x19: 35, 0x1A: 33, 0x1B: 30,
+  // Orta sıra: A S D F G H J K L ; '
+  0x1E: 0, 0x1F: 1, 0x20: 2, 0x21: 3, 0x22: 5, 0x23: 4,
+  0x24: 38, 0x25: 40, 0x26: 37, 0x27: 41, 0x28: 39,
+  // \ tuşu
+  0x2B: 42,
+  // Alt sıra: Z X C V B N M , . /
+  0x2C: 6, 0x2D: 7, 0x2E: 8, 0x2F: 9, 0x30: 11, 0x31: 45,
+  0x32: 46, 0x33: 43, 0x34: 47, 0x35: 44,
+  // Boşluk
+  0x39: 49,
+};
+
+const SCAN_GRAVE = 0x29; // 1'in solundaki tuş
+const SCAN_ISO_EXTRA = 0x56; // Sol Shift'in yanındaki ek tuş (ISO klavyeler)
+const MAC_KEY_GRAVE = 50;
+const MAC_KEY_ISO_SECTION = 10;
+
+/**
+ * Windows tuşunu macOS tuş koduna çevirir.
+ * @param {number} vk Windows sanal tuş kodu
+ * @param {number} scan Tarama kodu (fiziksel konum)
+ * @param {boolean} extended Genişletilmiş tuş mu (ok tuşları, sağ Ctrl, numpad / ...)
+ * @param {boolean} swapCtrlCmd Ctrl <-> Cmd değişimi
+ * @param {string} macKeyboard Mac'in klavye tipi: 'iso' | 'ansi'
+ */
+function mapWinKeyToMacKeyCode(vk, scan, extended, swapCtrlCmd = true, macKeyboard = 'ansi') {
   if (swapCtrlCmd) {
     // Windows Ctrl <-> macOS Command, Windows Win <-> macOS Control
     if (vk === 0xA2 || vk === 0x11) return 55; // Left Ctrl -> Left Cmd
@@ -131,6 +167,15 @@ function mapWinVkToMacKeyCode(vk, swapCtrlCmd = true) {
     if (vk === 0x5B) return 59;                // Left Win -> Left Control
     if (vk === 0x5C) return 62;                // Right Win -> Right Control
   }
+
+  if (!extended) {
+    // ISO Mac klavyelerde bu iki tuşun kodları ANSI'ye göre yer değiştirir
+    if (scan === SCAN_GRAVE) return macKeyboard === 'iso' ? MAC_KEY_ISO_SECTION : MAC_KEY_GRAVE;
+    if (scan === SCAN_ISO_EXTRA) return macKeyboard === 'iso' ? MAC_KEY_GRAVE : MAC_KEY_ISO_SECTION;
+    if (SCAN_TO_MAC_KEYCODE[scan] !== undefined) return SCAN_TO_MAC_KEYCODE[scan];
+  }
+
+  // Konum tablosunda olmayanlar (değiştiriciler, F tuşları, gezinme, numpad) düzenden bağımsızdır
   return WIN_VK_TO_MAC_KEYCODE[vk] !== undefined ? WIN_VK_TO_MAC_KEYCODE[vk] : null;
 }
 
@@ -138,5 +183,5 @@ module.exports = {
   DISCOVERY_PORT,
   DATA_PORT,
   OPPOSITE_EDGE,
-  mapWinVkToMacKeyCode,
+  mapWinKeyToMacKeyCode,
 };
