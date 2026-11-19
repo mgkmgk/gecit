@@ -128,13 +128,18 @@ namespace Gecit
             {
                 if (Directory.Exists(InstallDir))
                 {
-                    Process.Start(new ProcessStartInfo("cmd.exe",
-                        "/c ping 127.0.0.1 -n 3 >nul & rmdir /s /q \"" + InstallDir + "\"")
+                    // Klasör yolu komut satırına gömülmez, ortam değişkeniyle verilir: yoldaki özel
+                    // karakterler (%, & ...) komutu değiştiremez. Dosya kilidi kalkana kadar birkaç kez denenir.
+                    var info = new ProcessStartInfo("cmd.exe",
+                        "/c for /l %i in (1,1,6) do (ping 127.0.0.1 -n 2 >nul & rmdir /s /q \"%GECIT_RM_DIR%\" 2>nul & if not exist \"%GECIT_RM_DIR%\" exit)")
                     {
                         CreateNoWindow = true,
                         UseShellExecute = false,
                         WindowStyle = ProcessWindowStyle.Hidden,
-                    });
+                        WorkingDirectory = Path.GetTempPath(),
+                    };
+                    info.EnvironmentVariables["GECIT_RM_DIR"] = InstallDir;
+                    Process.Start(info);
                 }
             }
             catch { }

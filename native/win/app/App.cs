@@ -30,6 +30,7 @@ namespace Gecit
         private readonly ToolStripMenuItem _bridgeItem;
         // Karşıya "basılı" olarak gönderilmiş macOS tuş kodları: kontrol geri alınırken bırakılır
         private readonly HashSet<int> _heldKeys = new HashSet<int>();
+        private readonly HashSet<string> _heldButtons = new HashSet<string>(); // aynı kilit: _heldKeys
         private readonly ClipboardSync _clip;
         private readonly Icon _icon;
         private MainForm _form;
@@ -375,13 +376,28 @@ namespace Gecit
         private void ReleaseHeldKeys()
         {
             int[] held;
+            string[] buttons;
             lock (_heldKeys)
             {
                 held = new int[_heldKeys.Count];
                 _heldKeys.CopyTo(held);
                 _heldKeys.Clear();
+                buttons = new string[_heldButtons.Count];
+                _heldButtons.CopyTo(buttons);
+                _heldButtons.Clear();
             }
+            // Fare düğmeleri de bırakılır: aksi halde karşıda sürükleme takılı kalır
+            foreach (string button in buttons) Net.SendRaw("{\"t\":\"mb\",\"b\":\"" + button + "\",\"d\":0}");
             foreach (int key in held) Net.SendRaw(Json.Obj("t", "kb", "k", key, "d", 0));
+        }
+
+        private void ClearHeld()
+        {
+            lock (_heldKeys)
+            {
+                _heldKeys.Clear();
+                _heldButtons.Clear();
+            }
         }
 
         public void ForceLocal()
@@ -396,7 +412,12 @@ namespace Gecit
         // ------------------------------------------------------------------ Ağ olayları (arayüz iş parçacığı)
         private void OnConnected(PeerInfo peer)
         {
+            // Yeni oturum her zaman temiz başlar. Eski oturum yarı açıkken istemci yeniden bağlanırsa
+            // (ör. uyku sonrası) yakalama açık kalıp fare ve klavyeyi kilitlememeli.
+            _hook.SetCapture(false);
             _remoteActive = false;
+            ClearHeld();
+            _clip.OnDisconnected();
             Log(peer.Name + " (" + (peer.Platform == "darwin" ? "macOS" : "Windows") + ") ile şifreli geçit açıldı!");
             SendScreenInfo();
             SyncHook();
@@ -407,7 +428,7 @@ namespace Gecit
         {
             _hook.SetCapture(false);
             _remoteActive = false;
-            lock (_heldKeys) _heldKeys.Clear();
+            ClearHeld();
             _clip.OnDisconnected();
             Log("Bağlantı kesildi" + (string.IsNullOrEmpty(reason) ? "" : ": " + reason) + ".");
             SyncHook();
@@ -488,6 +509,11 @@ namespace Gecit
         private void OnMouseButton(string button, bool down)
         {
             if (!_remoteActive || (button != "left" && button != "right" && button != "middle")) return;
+            lock (_heldKeys)
+            {
+                if (down) _heldButtons.Add(button);
+                else _heldButtons.Remove(button);
+            }
             Net.SendRaw("{\"t\":\"mb\",\"b\":\"" + button + "\",\"d\":" + (down ? "1" : "0") + "}");
         }
 
@@ -537,6 +563,21 @@ namespace Gecit
             SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
             SystemEvents.SessionSwitch -= OnSessionSwitch;
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            // Çıkarken kontrol karşıdaysa: basılı tuş/düğmeleri bırak ve "leave" gönder,
+            // sonra gönderim kuyruğunun boşalması için kısa süre bekle
+            try
+            {
+                if (_remoteActive && Net.IsConnected)
+                {
+                    _remoteActive = false;
+                    _hook.SetCapture(false);
+                    ReleaseHeldKeys();
+                    Net.SendRaw("{\"t\":\"leave\"}");
+                    for (int i = 0; i < 30 && Net.PendingSends > 0; i++) Thread.Sleep(10);
+                    Thread.Sleep(30);
+                }
+            }
+            catch { }
             try { _clip.Dispose(); } catch { }
             try { _hook.Dispose(); } catch { }
             try { Net.Dispose(); } catch { }

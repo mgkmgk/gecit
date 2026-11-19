@@ -49,6 +49,7 @@ namespace Gecit
         private const int MaxHandshakeLine = 8192;
         private const int MaxFrame = 1024 * 1024;
         private const int MaxPending = 4;
+        private const int MaxPendingPerIp = 2;
         private const int MaxFailedPins = 5;
         private const int LockoutMs = 60000;
         private const int PeerTimeoutMs = 8000;
@@ -58,6 +59,7 @@ namespace Gecit
         private sealed class Conn
         {
             public Socket Socket;
+            public string RemoteIp = "";
             public byte[] Buffer = new byte[4096];
             public int Length;
             public bool Secure;
@@ -91,7 +93,10 @@ namespace Gecit
         private readonly object _sync = new object();
         private readonly Dictionary<string, TrustRecord> _trusted = new Dictionary<string, TrustRecord>();
         private readonly HashSet<Conn> _pending = new HashSet<Conn>();
-        private readonly BlockingCollection<string> _outbox = new BlockingCollection<string>(new ConcurrentQueue<string>());
+        // Her mesaj, kuyruğa eklendiği andaki oturumla birlikte tutulur: oturum değişirse eski
+        // oturuma ait mesajlar (ör. yarım kalmış bir tuş basımı) yeni oturuma gönderilmez.
+        private readonly BlockingCollection<KeyValuePair<Conn, string>> _outbox =
+            new BlockingCollection<KeyValuePair<Conn, string>>(new ConcurrentQueue<KeyValuePair<Conn, string>>());
         private Conn _active;
         private PeerInfo _peer;
         private int _failedPins;
@@ -112,14 +117,18 @@ namespace Gecit
             DeviceId = Guid.NewGuid().ToString();
             if (_store != null)
             {
+                bool loaded = false;
                 try
                 {
                     string savedId;
                     _store.Load(out savedId, _trusted);
                     if (!string.IsNullOrEmpty(savedId) && savedId.Length <= 64) DeviceId = savedId;
+                    loaded = true;
                 }
                 catch { }
-                Persist();
+                // Depo okunamadıysa (geçici bir hata olabilir) üzerine boş kayıt YAZILMAZ:
+                // aksi halde tüm eşleşmeler silinirdi
+                if (loaded) Persist();
             }
             Pin = Crypto.GeneratePin();
         }
@@ -329,23 +338,41 @@ namespace Gecit
                 try { socket = _listener.AcceptSocket(); }
                 catch { if (!_running) return; continue; }
 
-                var remote = socket.RemoteEndPoint as IPEndPoint;
-                bool accept;
-                lock (_sync) accept = remote != null && IsLanAddress(remote.Address) && _pending.Count < MaxPending;
-                if (!accept)
+                // Bağlantı kurulumundaki herhangi bir hata dinleme iş parçacığını (ve uygulamayı) düşürmemeli
+                try
+                {
+                    var remote = socket.RemoteEndPoint as IPEndPoint;
+                    string remoteIp = remote != null ? remote.Address.ToString() : "";
+                    bool accept = remote != null && IsLanAddress(remote.Address);
+                    if (accept)
+                    {
+                        lock (_sync)
+                        {
+                            // Tek bir adres bekleyen bağlantı yuvalarının hepsini dolduramasın
+                            int sameIp = 0;
+                            foreach (Conn pending in _pending) if (pending.RemoteIp == remoteIp) sameIp++;
+                            accept = _pending.Count < MaxPending && sameIp < MaxPendingPerIp;
+                        }
+                    }
+                    if (!accept)
+                    {
+                        socket.Close();
+                        continue;
+                    }
+
+                    socket.NoDelay = true;
+                    socket.ReceiveTimeout = HandshakeTimeoutMs;
+                    socket.SendTimeout = 5000;
+                    try { socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true); } catch { }
+
+                    var conn = new Conn { Socket = socket, RemoteIp = remoteIp, LastRx = Now, StartedAt = Now };
+                    lock (_sync) _pending.Add(conn);
+                    StartThread("Gecit.Conn", () => ReadLoop(conn));
+                }
+                catch
                 {
                     try { socket.Close(); } catch { }
-                    continue;
                 }
-
-                socket.NoDelay = true;
-                socket.ReceiveTimeout = HandshakeTimeoutMs;
-                socket.SendTimeout = 5000;
-                try { socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true); } catch { }
-
-                var conn = new Conn { Socket = socket, LastRx = Now, StartedAt = Now };
-                lock (_sync) _pending.Add(conn);
-                StartThread("Gecit.Conn", () => ReadLoop(conn));
             }
         }
 
@@ -620,7 +647,13 @@ namespace Gecit
                 LatencyMs = -1;
             }
             conn.Socket.ReceiveTimeout = 0;
-            if (old != null && old != conn) Close(old, null);
+            if (old != null && old != conn)
+            {
+                Close(old, null);
+                // Eski oturum için de "koptu" bildirilir (çağıran ardından Connected gönderir):
+                // dinleyiciler yakalamayı bırakıp durumu temizler
+                Post(() => Disconnected?.Invoke("Yeni bağlantı eskisinin yerini aldı"));
+            }
         }
 
         // ------------------------------------------------------------------ Şifreli mesajlar
@@ -683,8 +716,10 @@ namespace Gecit
         /// <summary>Hazır JSON metnini şifreli kanaldan gönderir. Her iş parçacığından çağrılabilir, beklemez.</summary>
         public bool SendRaw(string json)
         {
-            lock (_sync) if (_active == null) return false;
-            try { _outbox.Add(json); return true; }
+            Conn target;
+            lock (_sync) target = _active;
+            if (target == null) return false;
+            try { _outbox.Add(new KeyValuePair<Conn, string>(target, json)); return true; }
             catch { return false; }
         }
 
@@ -692,11 +727,13 @@ namespace Gecit
         {
             try
             {
-                foreach (string json in _outbox.GetConsumingEnumerable())
+                foreach (KeyValuePair<Conn, string> item in _outbox.GetConsumingEnumerable())
                 {
-                    Conn conn;
-                    lock (_sync) conn = _active;
-                    if (conn == null || conn.Closed) continue;
+                    Conn conn = item.Key;
+                    string json = item.Value;
+                    bool current;
+                    lock (_sync) current = conn == _active;
+                    if (!current || conn.Closed) continue;
                     try
                     {
                         byte[] body = conn.Keys.HostToClient.Seal(Crypto.Nonce(conn.SendCounter++), Encoding.UTF8.GetBytes(json));

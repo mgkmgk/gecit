@@ -21,6 +21,7 @@ namespace Gecit
         private const int MaxImageSide = 16384;
         private const long MaxImagePixels = 64L * 1000 * 1000;
         private const int TransferTimeoutMs = 30000;
+        private const int MaxFrameBytes = 1024 * 1024 - 64; // şifreli çerçeve sınırı − etiket payı
 
         [DllImport("user32.dll")]
         private static extern uint GetClipboardSequenceNumber();
@@ -99,6 +100,10 @@ namespace Gecit
         // ------------------------------------------------------------------ Yerel pano -> karşı taraf
         private void Poll()
         {
+            // Yarım kalan gelen aktarım belleği süresiz tutmasın
+            Incoming stale = _incoming;
+            if (stale != null && NowMs - stale.StartedAt > TransferTimeoutMs) _incoming = null;
+
             uint sequence = GetClipboardSequenceNumber();
             if (sequence == _sequence) return;
             _sequence = sequence;
@@ -112,7 +117,14 @@ namespace Gecit
                     string text = Clipboard.GetText();
                     if (string.IsNullOrEmpty(text) || text == _lastText || text.Length > MaxTextChars) return;
                     _lastText = text;
-                    if (_net.SendRaw(Json.Obj("t", "clip", "text", text)))
+                    string json = Json.Obj("t", "clip", "text", text);
+                    // Kodlanmış hali tek çerçeveye (1 MiB) sığmalı; aksi halde karşı taraf bağlantıyı keser
+                    if (Encoding.UTF8.GetByteCount(json) > MaxFrameBytes)
+                    {
+                        _log("Panodaki metin çok büyük, gönderilmedi.");
+                        return;
+                    }
+                    if (_net.SendRaw(json))
                         _log("Pano metni karşıya gönderildi (" + text.Length + " karakter).");
                     return;
                 }
@@ -299,6 +311,7 @@ namespace Gecit
                     double id;
                     if (incoming == null || !Json.TryGetNumber(msg, "id", out id) || id != incoming.Id) return true;
                     if (incoming.Next != incoming.Chunks || incoming.Offset != incoming.Data.Length) return true;
+                    if (NowMs - incoming.StartedAt > TransferTimeoutMs) return true;
                     string hash;
                     using (var sha = SHA256.Create()) hash = ToHex(sha.ComputeHash(incoming.Data));
                     if (!string.Equals(hash, Json.GetString(msg, "sha256"), StringComparison.OrdinalIgnoreCase))
@@ -336,9 +349,13 @@ namespace Gecit
                 name = name.Substring(0, 120 - ext.Length) + ext;
             }
             if (name.Length == 0) name = "dosya";
-            string stem = Path.GetFileNameWithoutExtension(name).ToUpperInvariant();
-            string[] reserved = { "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-                "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9" };
+            // Windows, adın İLK noktadan önceki kısmını aygıt adı sayar ("NUL.tar.gz" de aygıttır);
+            // üst simge rakamlı biçimler (COM¹ ...) de ayrılmıştır
+            int dot = name.IndexOf('.');
+            string stem = (dot >= 0 ? name.Substring(0, dot) : name).Trim().ToUpperInvariant()
+                .Replace('¹', '1').Replace('²', '2').Replace('³', '3');
+            string[] reserved = { "CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+                "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "CONIN$", "CONOUT$" };
             if (Array.IndexOf(reserved, stem) >= 0) name = "_" + name;
             return name;
         }
@@ -384,26 +401,45 @@ namespace Gecit
                 return;
             }
 
-            try
+            // Büyük bir görseli çözmek zaman alır: arayüz donmasın diye arka planda çözülür,
+            // panoya yazma ise (zorunlu olarak) arayüz iş parçacığında yapılır
+            ThreadPool.QueueUserWorkItem(_ =>
             {
-                using (var source = new MemoryStream(png))
-                using (Image decoded = Image.FromStream(source))
-                using (var bitmap = new Bitmap(decoded))
-                using (var pngStream = new MemoryStream(png))
+                Bitmap bitmap = null;
+                try
                 {
-                    var data = new DataObject();
-                    data.SetData(DataFormats.Bitmap, true, bitmap);
-                    data.SetData("PNG", false, pngStream); // saydamlığı koruyan uygulamalar için
-                    Clipboard.SetDataObject(data, true, 8, 60);
+                    using (var source = new MemoryStream(png))
+                    using (Image decoded = Image.FromStream(source))
+                        bitmap = new Bitmap(decoded);
                 }
-                _sequence = GetClipboardSequenceNumber(); // kendi yazdığımızı geri gönderme
-                _lastText = "";
-                _log("Karşıdan gelen görsel panoya alındı (" + width + "×" + height + ") — Ctrl+V ile yapıştırılabilir.");
-            }
-            catch
-            {
-                _log("Gelen görsel açılamadı, panoya yazılmadı.");
-            }
+                catch
+                {
+                    Post("Gelen görsel açılamadı, panoya yazılmadı.");
+                    return;
+                }
+
+                _ui.Post(__ =>
+                {
+                    try
+                    {
+                        using (bitmap)
+                        using (var pngStream = new MemoryStream(png))
+                        {
+                            var data = new DataObject();
+                            data.SetData(DataFormats.Bitmap, true, bitmap);
+                            data.SetData("PNG", false, pngStream); // saydamlığı koruyan uygulamalar için
+                            Clipboard.SetDataObject(data, true, 8, 60);
+                        }
+                        _sequence = GetClipboardSequenceNumber(); // kendi yazdığımızı geri gönderme
+                        _lastText = "";
+                        _log("Karşıdan gelen görsel panoya alındı (" + width + "×" + height + ") — Ctrl+V ile yapıştırılabilir.");
+                    }
+                    catch (Exception ex)
+                    {
+                        _log("Gelen görsel panoya yazılamadı: " + ex.Message);
+                    }
+                }, null);
+            });
         }
     }
 }

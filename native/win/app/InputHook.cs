@@ -271,16 +271,14 @@ namespace Gecit
                     return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
 
                 int msg = wParam.ToInt32();
-                if (!_capturing)
-                {
-                    // Düğme durumunu izle: pencere/dosya sürüklenirken kenara gelmek geçiş sayılmaz
-                    if (msg == WM_LBUTTONDOWN) _leftDown = true;
-                    else if (msg == WM_LBUTTONUP) _leftDown = false;
-                    else if (msg == WM_RBUTTONDOWN) _rightDown = true;
-                    else if (msg == WM_RBUTTONUP) _rightDown = false;
-                    else if (msg == WM_MBUTTONDOWN) _middleDown = true;
-                    else if (msg == WM_MBUTTONUP) _middleDown = false;
-                }
+                // Düğme durumu her zaman izlenir (yakalama sırasında da): pencere/dosya sürüklenirken
+                // kenara gelmek geçiş sayılmaz. Yakalama sırasında bırakılan düğme "basılı" kalmamalı.
+                if (msg == WM_LBUTTONDOWN) _leftDown = true;
+                else if (msg == WM_LBUTTONUP) _leftDown = false;
+                else if (msg == WM_RBUTTONDOWN) _rightDown = true;
+                else if (msg == WM_RBUTTONUP) _rightDown = false;
+                else if (msg == WM_MBUTTONDOWN) _middleDown = true;
+                else if (msg == WM_MBUTTONUP) _middleDown = false;
                 if (_capturing)
                 {
                     switch (msg)

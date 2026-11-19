@@ -493,6 +493,11 @@ async function pollClipboard() {
         // Metin varsa metin gider
         if (current !== lastClipText && current.length <= MAX_CLIP_CHARS) {
           lastClipText = current;
+          // Kodlanmış hali tek çerçeveye (1 MiB) sığmalı; aksi halde karşı taraf bağlantıyı keser
+          if (Buffer.byteLength(JSON.stringify({ t: 'clip', text: current })) > 1024 * 1024 - 64) {
+            emitLog('Panodaki metin çok büyük, gönderilmedi.', 'warn');
+            return;
+          }
           if (network.send({ t: 'clip', text: current })) {
             emitLog(`Pano metni karşıya gönderildi (${current.length} karakter).`);
           }
