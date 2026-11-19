@@ -1,0 +1,71 @@
+# Yerel Uygulamaya Geçiş Planı
+
+Hedef: Electron'u kaldırmak. Windows'ta C#, macOS'ta Swift ile yazılmış, birkaç MB'lık,
+ek kurulum gerektirmeyen tepsi / menü çubuğu uygulamaları.
+
+Electron sürümü (`src/`) yerel sürümler aynı işi yapana kadar **depoda kalır** ve başvuru
+uygulamasıdır. Kablo protokolü değişmez (bkz. [PROTOKOL.md](PROTOKOL.md)); bu sayede
+yerel Windows ↔ Electron Mac ve Electron Windows ↔ yerel Mac birlikte çalışır,
+taraflar birbirini beklemeden geçirilir.
+
+## Kapsam (1. aşama)
+
+- Windows uygulaması yalnızca **sunucu** (fare/klavyenin sahibi) rolündedir.
+- macOS uygulaması yalnızca **istemci** rolündedir.
+- Rollerin tersine çevrilmesi (Mac sunucu, Windows istemci) sonraki aşamadır.
+
+## İş bölümü
+
+| | Windows oturumu | Mac oturumu |
+|---|---|---|
+| Klasör | `native/win/app/` | `native/mac/app/` |
+| Dil / araç | C#, .NET Framework 4.8, WinForms | Swift, AppKit/SwiftUI, CryptoKit, `swiftc` |
+| Rol | sunucu | istemci |
+| Dal | `yerel-uygulama` | `yerel-uygulama` |
+
+Kurallar:
+- Herkes **yalnızca kendi klasörüne** yazar. `src/`, `docs/PROTOKOL.md` ve `test/` ortak alandır:
+  değişiklik gerekiyorsa önce diğer tarafa haber verilir (kullanıcı üzerinden).
+- Göndermeden önce `git pull --rebase origin yerel-uygulama`.
+- Çalışma zamanında harici bağımlılık yok: yalnızca işletim sisteminin kendi kütüphaneleri.
+
+## macOS uygulaması için gereksinimler
+
+Mevcut `native/mac/GecitMacAgent.swift` (girdi enjeksiyonu) uygulamanın içine alınır;
+ayrı süreç ve stdin protokolü kalkar.
+
+1. **Ağ (istemci tarafı)** — PROTOKOL.md §1, §2, §5:
+   UDP keşif, TCP bağlantı, el sıkışması (`pair` ve `trusted`), AES-256-GCM çerçeveler, ping.
+   - X25519, HKDF, HMAC, AES-GCM: CryptoKit.
+   - SPEKE için 2048 bit `modPow` gerekir; macOS'ta hazır büyük sayı API'si yok, küçük bir
+     sabit genişlikli büyük sayı (32 bit uzuv) yazılmalı. `MODP14` sabiti `src/network.js` içinde.
+   - `eph` alanı DER SPKI'dir (12 bayt önek + 32 bayt ham anahtar).
+   - `transcript` JSON'u `JSON.stringify` ile bayt bayt aynı olmalı (boşluksuz).
+2. **Girdi** — §3: `enter`, `leave`, `mm`, `mb`, `mw`, `kb` (+`c` metni), kenardan dönüşte `return`.
+   Mevcut motorun davranışı aynen korunur.
+3. **Bildirimler** — bağlanınca `info` (`screen`, `kb`), pano için `clip` (iki yön, 700 ms yoklama).
+4. **Saklama** — cihaz kimliği ve `sunucu id → anahtar` Anahtar Zinciri'nde.
+5. **Arayüz** — menü çubuğu simgesi; pencere: sunucu listesi, IP + PIN ile eşleşme, hatırlanan
+   sunucular ("Unut"), yerleşim gösterimi (salt okunur), Erişilebilirlik izni uyarısı.
+   Ayarlar: açılışta başlat, Dock'ta göster (varsayılan kapalı), ortak pano.
+6. **Paket** — `swiftc` ile derlenen `.app` (Info.plist'te `LSUIElement`), derleme betiği
+   `native/mac/app/build.sh`.
+
+Sınama: Windows'taki Electron sunucusu çalışıyor; gerçek bağlantı onunla denenir.
+Ağ katmanı ayrıca `node test/interop-host.js` ile yerelde sınanabilir.
+
+## Windows uygulaması için gereksinimler
+
+Mevcut `native/win/GecitWinAgent.cs` (fare/klavye kancaları) uygulamanın içine alınır.
+
+1. Ağ (sunucu tarafı), 2. kancalar + klavye düzeni çevirisi, 3. serbest ekran yerleşimi,
+4. tepsi simgesi, sabit boyutlu pencere, açılışta başlat, 5. ayarlar ve hatırlanan cihazlar (DPAPI).
+
+Sınama: `node test/interop-client.js 127.0.0.1 <port> <pin>` ve gerçek Mac (Electron istemci).
+
+## Durum
+
+Bu bölümü her oturum kendi satırı için günceller.
+
+- Windows: başladı — bkz. `native/win/app/`
+- macOS: bekliyor
