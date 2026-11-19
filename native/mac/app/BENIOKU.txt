@@ -1,0 +1,27 @@
+Geçit — macOS
+
+KURULUM
+1. Geçit.app'i Uygulamalar klasörüne sürükleyin.
+2. İlk açılışta macOS "geliştiricisi doğrulanamadı" diyebilir (uygulama Apple
+   Developer ID ile imzalı değil). Geçit.app'e sağ tıklayın > Aç > Aç.
+   Gerekirse: Sistem Ayarları > Gizlilik ve Güvenlik > "Yine de Aç".
+3. Sistem Ayarları > Gizlilik ve Güvenlik > Erişilebilirlik'te Geçit'e izin verin
+   (fare ve klavyeyi bu Mac'te kullanabilmek için gerekir).
+4. macOS yerel ağ izni sorarsa "İzin Ver" deyin.
+
+EŞLEŞME
+- Windows'ta Geçit açık olmalı; iki bilgisayar aynı ağda olmalı.
+- Menü çubuğundaki Geçit simgesi > Geçit'i Aç. Windows bilgisayarını listede seçin,
+  Windows penceresindeki 6 haneli PIN'i girin, Bağlan'a basın.
+- Eşleştikten sonra PIN bir daha sorulmaz; Mac açılınca kendiliğinden bağlanır.
+
+KULLANIM
+- Fareyi Windows ekranının kenarından bu Mac'e geçirin; geri dönmek için geldiğiniz
+  kenardan çıkın.
+- Ortak pano: metin ve görseller (ekran görüntüsü dahil) iki yönde eşitlenir.
+- Takılırsanız Windows'ta Ctrl + Alt + Esc kontrolü geri alır.
+
+KALDIRMA
+- Geçit'ten çıkın, Uygulamalar'dan silin.
+- Açılışta başlat açıksa: ~/Library/LaunchAgents/com.gecit.mac.plist dosyasını silin.
+- Hatırlanan sunucular Anahtar Zinciri'nde "Geçit" adıyla durur; isterseniz silin.
