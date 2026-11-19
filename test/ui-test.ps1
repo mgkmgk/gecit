@@ -73,15 +73,15 @@ try {
 
   # --- Ayarlar sekmesi
   Click 949 77
-  $rows = @(@('swapCtrlCmd', 160), @('clipboardSync', 204), @('imageClipboard', 248), @('cornerGuard', 292), @('skipFullscreen', 336))
+  $rows = @(@('swapCtrlCmd', 160), @('clipboardSync', 204), @('imageClipboard', 248), @('cornerGuard', 292), @('skipFullscreen', 336), @('hotkeys', 380))
   foreach ($row in $rows) {
     $was = (Settings).($row[0]); Click 876 $row[1]; $now = (Settings).($row[0])
     Check "Ayar düğmesi: $($row[0])" ($now -eq (-not $was)) "$was → $now"
     Click 876 $row[1]
   }
-  Click 1004 444
+  Click 1004 488
   Check 'Fare hassasiyeti kaydırıcısı (en sağ = 2.0)' ([math]::Abs((Settings).mouseSensitivity - 2.0) -lt 0.01) (Settings).mouseSensitivity
-  Click 876 498
+  Click 876 542
   Check 'Kenar gecikmesi kaydırıcısı (orta = 125 ms)' ((Settings).edgeDelayMs -eq 125) (Settings).edgeDelayMs
 
   if ($Shot) {

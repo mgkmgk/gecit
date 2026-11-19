@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, Tray, Menu, clipboard, nativeImage, safeStorage, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, safeStorage, screen } = require('electron');
+const clipIO = require('./clipboard-io');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -468,13 +469,26 @@ function forceLocalControl() {
   broadcastState();
 }
 
-function startClipboardWatcher() {
-  try { lastClipText = clipboard.readText() || ''; } catch { lastClipText = ''; }
-  lastImageSig = clipboardImageSignature();
-  clipTimer = setInterval(() => {
-    if (!state.clipboardSync || !network.connected) return;
+// Pano yoklaması. Electron 45'te pano arayüzü eşzamansızdır; aynı anda iki okuma olmasın diye
+// "meşgul" bayrağı kullanılır.
+let clipBusy = false;
+
+async function startClipboardWatcher() {
+  clipBusy = true;
+  try {
+    lastClipText = await clipIO.readText();
+    lastImageSig = pngSignature(await clipIO.readPng());
+  } finally {
+    clipBusy = false;
+  }
+  clipTimer = setInterval(() => { pollClipboard(); }, 700);
+}
+
+async function pollClipboard() {
+    if (clipBusy || !state.clipboardSync || !network.connected) return;
+    clipBusy = true;
     try {
-      const current = clipboard.readText();
+      const current = await clipIO.readText();
       if (current) {
         // Metin varsa metin gider
         if (current !== lastClipText && current.length <= MAX_CLIP_CHARS) {
@@ -488,10 +502,10 @@ function startClipboardWatcher() {
 
       // Görsel: karşı taraf destekliyorsa. Görseli okumak pahalı olduğu için ~2 sn'de bir bakılır.
       if (!state.peerBlob || ++imageTick % 3 !== 0) return;
-      const sig = clipboardImageSignature();
+      const png = await clipIO.readPng();
+      const sig = pngSignature(png);
       if (!sig || sig === lastImageSig) return;
       lastImageSig = sig;
-      const png = clipboard.readImage().toPNG();
       if (png.length > MAX_BLOB_BYTES) {
         emitLog('Panodaki görsel çok büyük, gönderilmedi.', 'warn');
         return;
@@ -499,25 +513,35 @@ function startClipboardWatcher() {
       if (sendBlob((m) => network.send(m), 'clip-image', 'image/png', png)) {
         emitLog(`Panodaki görsel karşıya gönderildi (${Math.max(1, Math.round(png.length / 1024))} KB).`);
       }
-    } catch {}
-  }, 700);
+    } catch (err) {
+      debugLog(`pano yoklama hatası: ${err.message}`);
+    } finally {
+      clipBusy = false;
+    }
 }
 
-// Panodaki görselin kısa imzası (değişti mi diye bakmak için); görsel yoksa ''
-function clipboardImageSignature() {
+// PNG verisinin kısa imzası (panodaki görsel değişti mi diye bakmak için); veri yoksa ''
+function pngSignature(png) {
+  if (!png || png.length === 0) return '';
+  return `${png.length}:${crypto.createHash('sha1').update(png).digest('hex')}`;
+}
+
+// Karşıdan gelen metni panoya yazar
+async function putClipboardText(text) {
+  lastClipText = text;
+  clipBusy = true;
   try {
-    if (!clipboard.availableFormats().some((f) => f.startsWith('image/'))) return '';
-    const img = clipboard.readImage();
-    if (img.isEmpty()) return '';
-    const { width, height } = img.getSize();
-    return `${width}x${height}:${crypto.createHash('sha1').update(img.toBitmap()).digest('hex')}`;
-  } catch {
-    return '';
+    await clipIO.writeText(text);
+    emitLog(`Karşıdan gelen metin panoya alındı (${text.length} karakter).`);
+  } catch (err) {
+    emitLog(`Gelen metin panoya yazılamadı: ${err.message}`, 'error');
+  } finally {
+    clipBusy = false;
   }
 }
 
 // Karşıdan gelen PNG'yi panoya yazar (yalnızca gerçek ve makul boyutlu PNG kabul edilir)
-function putClipboardImage(png) {
+async function putClipboardImage(png) {
   const magic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   if (png.length < 33 || !png.subarray(0, 8).equals(magic)) return;
   const width = png.readUInt32BE(16);
@@ -526,14 +550,19 @@ function putClipboardImage(png) {
     emitLog('Gelen görsel çok büyük, panoya yazılmadı.', 'warn');
     return;
   }
+  clipBusy = true;
   try {
-    const image = nativeImage.createFromBuffer(png);
-    if (image.isEmpty()) return;
-    clipboard.writeImage(image);
+    await clipIO.writePng(png);
     lastClipText = '';
-    lastImageSig = clipboardImageSignature(); // kendi yazdığımızı geri gönderme
+    // Kendi yazdığımızı geri gönderme: işletim sistemi veriyi yeniden kodlayabileceği için
+    // imza, panodan geri okunan veriden alınır
+    lastImageSig = pngSignature(await clipIO.readPng()) || pngSignature(png);
     emitLog(`Karşıdan gelen görsel panoya alındı (${width}×${height}) — yapıştırılabilir.`, 'ok');
-  } catch {}
+  } catch (err) {
+    emitLog(`Gelen görsel panoya yazılamadı: ${err.message}`, 'error');
+  } finally {
+    clipBusy = false;
+  }
 }
 
 // --- Native Agent Events ---
@@ -670,13 +699,7 @@ network.on('message', (msg) => {
 
   if (msg.t === 'clip') {
     if (state.clipboardSync && typeof msg.text === 'string' && msg.text.length <= MAX_CLIP_CHARS) {
-      lastClipText = msg.text;
-      try {
-        clipboard.writeText(msg.text);
-        emitLog(`Karşıdan gelen metin panoya alındı (${msg.text.length} karakter).`);
-      } catch (err) {
-        emitLog(`Gelen metin panoya yazılamadı: ${err.message}`, 'error');
-      }
+      putClipboardText(msg.text);
     }
     return;
   }

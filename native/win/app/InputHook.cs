@@ -18,6 +18,26 @@ namespace Gecit
         public event Action<int, int> Wheel;                  // (dx, dy)
         public event Action<int, uint, bool, bool, string> Key; // (vk, tarama, basılı, genişletilmiş, metin)
         public event Action Escape;                           // Ctrl+Alt+Esc
+        public event Action ReturnHotkey;                     // Ctrl+Alt+(uzak ekranın tersi yönündeki ok)
+
+        /// <summary>Ctrl+Alt+ok tuşuyla ekran değiştirme açık mı.</summary>
+        public volatile bool HotkeysEnabled = true;
+
+        private static int ArrowFor(string edge)
+        {
+            switch (edge)
+            {
+                case "left": return 0x25;
+                case "top": return 0x26;
+                case "right": return 0x27;
+                default: return 0x28;
+            }
+        }
+
+        private static int OppositeArrow(int arrow)
+        {
+            return arrow == 0x25 ? 0x27 : arrow == 0x27 ? 0x25 : arrow == 0x26 ? 0x28 : 0x26;
+        }
 
         private const int WH_KEYBOARD_LL = 13, WH_MOUSE_LL = 14;
         private const int WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202;
@@ -431,6 +451,27 @@ namespace Gecit
                     _cooldownUntilTick = Environment.TickCount + 500;
                     Escape?.Invoke();
                     return (IntPtr)1;
+                }
+
+                // Kısayolla geçiş: Ctrl+Alt+(uzak ekran yönündeki ok) geçer, ters ok geri döner.
+                // AltGr (sahte Ctrl) sayılmaz; gerçek Ctrl ve Alt birlikte basılı olmalı.
+                if (HotkeysEnabled && isDown && (_lCtrl || _rCtrl) && (_lAlt || _rAlt))
+                {
+                    int toward = ArrowFor(_triggerEdge);
+                    if (!_capturing && _edgeEnabled && vk == toward)
+                    {
+                        SetCapture(true);
+                        _suppressUp[vk & 0xFF] = true; // ok tuşunun bırakılması karşıya gitmesin
+                        EdgeHit?.Invoke(_triggerEdge, 0.5);
+                        return (IntPtr)1;
+                    }
+                    if (_capturing && vk == OppositeArrow(toward))
+                    {
+                        _capturing = false;
+                        _cooldownUntilTick = Environment.TickCount + 500;
+                        ReturnHotkey?.Invoke();
+                        return (IntPtr)1;
+                    }
                 }
 
                 if (_capturing && (isDown || isUp))

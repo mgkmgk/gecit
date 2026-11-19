@@ -493,13 +493,14 @@ namespace Gecit
         private void DrawSettingsTab(Graphics g, float x, float y, float w)
         {
             Settings s = _app.S;
-            float cy = Card(g, x, y, w, 448, "AYARLAR");
+            float cy = Card(g, x, y, w, 492, "AYARLAR");
 
             cy = ToggleRow(g, x, cy, w, "Ctrl ↔ Cmd Eşleme", "Kopyala/yapıştır kısayollarını Mac'e uyarla", s.SwapCtrlCmd, () => _app.SetSwapCtrlCmd(!s.SwapCtrlCmd));
             cy = ToggleRow(g, x, cy, w, "Ortak Pano", "Metin kopyala-yapıştır eşitleme", s.ClipboardSync, () => _app.SetClipboardSync(!s.ClipboardSync));
             cy = ToggleRow(g, x, cy, w, "Görsel Pano", "Ekran görüntüleri ve görseller de eşitlensin", s.ImageClipboard && s.ClipboardSync, () => _app.SetImageClipboard(!s.ImageClipboard));
             cy = ToggleRow(g, x, cy, w, "Köşe Koruması", "Ekran köşelerinde yanlışlıkla geçişi önle", s.CornerGuard, () => _app.SetCornerGuard(!s.CornerGuard));
             cy = ToggleRow(g, x, cy, w, "Tam Ekranda Bekle", "Oyun veya tam ekran video açıkken geçme", s.SkipFullscreen, () => _app.SetSkipFullscreen(!s.SkipFullscreen));
+            cy = ToggleRow(g, x, cy, w, "Kısayolla Geçiş", "Ctrl + Alt + ok tuşu ile ekran değiştir", s.Hotkeys, () => _app.SetHotkeys(!s.Hotkeys));
             cy = ToggleRow(g, x, cy, w, "Açılışta Başlat", "Bilgisayar açılınca arka planda başlasın", s.LaunchAtLogin, () => _app.SetLaunchAtLogin(!s.LaunchAtLogin));
 
             cy += 6;
@@ -509,7 +510,7 @@ namespace Gecit
                 s.EdgeDelayMs / 250f, t => _app.SetEdgeDelay((int)(Math.Round(t * 10) * 25)));
 
             TextIn(g, "Geçit " + Application.ProductVersion + " · Windows", _fTiny, Color.FromArgb(120, 148, 163, 184),
-                new RectangleF(x, y + 456, w, 18), StringAlignment.Center);
+                new RectangleF(x, y + 500, w, 18), StringAlignment.Center);
         }
 
         private float ToggleRow(Graphics g, float x, float y, float w, string name, string desc, bool on, Action click)

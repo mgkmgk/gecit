@@ -27,6 +27,9 @@ namespace Gecit
         private readonly InputHook _hook;
         private readonly NotifyIcon _tray;
         private readonly ToolStripMenuItem _launchItem;
+        private readonly ToolStripMenuItem _bridgeItem;
+        // Karşıya "basılı" olarak gönderilmiş macOS tuş kodları: kontrol geri alınırken bırakılır
+        private readonly HashSet<int> _heldKeys = new HashSet<int>();
         private readonly ClipboardSync _clip;
         private readonly Icon _icon;
         private MainForm _form;
@@ -71,12 +74,16 @@ namespace Gecit
             _hook.Wheel += OnWheel;
             _hook.Key += OnKey;
             _hook.Escape += OnEscape;
+            _hook.ReturnHotkey += OnReturnHotkey;
 
             // --- Tepsi simgesi
             var menu = new ContextMenuStrip();
             menu.Items.Add("Geçit Penceresini Aç", null, (s, e) => ShowWindow());
             menu.Items.Add("Kontrolü Bu Ekrana Geri Al", null, (s, e) => ForceLocal());
             menu.Items.Add(new ToolStripSeparator());
+            _bridgeItem = new ToolStripMenuItem("Geçit Açık") { Checked = S.BridgeEnabled };
+            _bridgeItem.Click += (s, e) => SetBridgeEnabled(!S.BridgeEnabled);
+            menu.Items.Add(_bridgeItem);
             _launchItem = new ToolStripMenuItem("Bilgisayar Açılınca Başlat") { Checked = S.LaunchAtLogin };
             _launchItem.Click += (s, e) => SetLaunchAtLogin(!S.LaunchAtLogin);
             menu.Items.Add(_launchItem);
@@ -278,6 +285,7 @@ namespace Gecit
                 max = Math.Min(max, 1 - corner);
             }
             _hook.SkipFullscreen = S.SkipFullscreen;
+            _hook.HotkeysEnabled = S.Hotkeys;
             _hook.Configure(S.Edge, Net.IsConnected && S.BridgeEnabled, S.EdgeDelayMs, min, max);
         }
 
@@ -307,7 +315,8 @@ namespace Gecit
             Refresh();
         }
 
-        public void SetBridgeEnabled(bool value) { S.BridgeEnabled = value; AfterSettingChange(); }
+        public void SetBridgeEnabled(bool value) { S.BridgeEnabled = value; _bridgeItem.Checked = value; AfterSettingChange(); }
+        public void SetHotkeys(bool value) { S.Hotkeys = value; AfterSettingChange(); }
         public void SetSwapCtrlCmd(bool value) { S.SwapCtrlCmd = value; AfterSettingChange(); }
         public void SetClipboardSync(bool value) { S.ClipboardSync = value; AfterSettingChange(); }
         public void SetCornerGuard(bool value) { S.CornerGuard = value; AfterSettingChange(); }
@@ -347,10 +356,24 @@ namespace Gecit
 
         public void ForgetDevice(string id) => Net.ForgetDevice(id);
 
+        /// <summary>Karşıda basılı kalan tuşları bırakır (Cmd/Shift vb. takılı kalmasın).</summary>
+        private void ReleaseHeldKeys()
+        {
+            int[] held;
+            lock (_heldKeys)
+            {
+                held = new int[_heldKeys.Count];
+                _heldKeys.CopyTo(held);
+                _heldKeys.Clear();
+            }
+            foreach (int key in held) Net.SendRaw(Json.Obj("t", "kb", "k", key, "d", 0));
+        }
+
         public void ForceLocal()
         {
             _remoteActive = false;
             _hook.SetCapture(false);
+            ReleaseHeldKeys();
             Net.SendRaw("{\"t\":\"leave\"}");
             Log("Kontrol bu bilgisayara geri alındı.");
         }
@@ -369,6 +392,7 @@ namespace Gecit
         {
             _hook.SetCapture(false);
             _remoteActive = false;
+            lock (_heldKeys) _heldKeys.Clear();
             _clip.OnDisconnected();
             Log("Bağlantı kesildi" + (string.IsNullOrEmpty(reason) ? "" : ": " + reason) + ".");
             SyncHook();
@@ -413,6 +437,7 @@ namespace Gecit
                     double ratio;
                     if (!Json.TryGetNumber(msg, "ratio", out ratio)) ratio = 0.5;
                     _remoteActive = false;
+                    ReleaseHeldKeys();
                     _hook.Warp(S.Edge, RemoteToLocal(Math.Max(0, Math.Min(1, ratio))));
                     Refresh();
                     break;
@@ -460,15 +485,30 @@ namespace Gecit
             if (!_remoteActive) return;
             int mac = KeyMap.ToMac(vk, scan, extended, S.SwapCtrlCmd, RemoteIsIso);
             if (mac < 0) return;
+            lock (_heldKeys)
+            {
+                if (down) _heldKeys.Add(mac);
+                else _heldKeys.Remove(mac);
+            }
             // c: Windows klavye düzeninin bu tuş için ürettiği karakter — Mac'te aynen yazılır
             Net.SendRaw(down && text.Length > 0
                 ? Json.Obj("t", "kb", "k", mac, "d", 1, "c", text)
                 : Json.Obj("t", "kb", "k", mac, "d", down ? 1 : 0));
         }
 
+        private void OnReturnHotkey()
+        {
+            _remoteActive = false;
+            ReleaseHeldKeys();
+            Net.SendRaw("{\"t\":\"leave\"}");
+            _hook.Warp(S.Edge, 0.5);
+            PostRefresh();
+        }
+
         private void OnEscape()
         {
             _remoteActive = false;
+            ReleaseHeldKeys();
             Net.SendRaw("{\"t\":\"leave\"}");
             _ui.Post(_ => Log("Acil kurtarma (Ctrl+Alt+Esc) kullanıldı — kontrol geri alındı."), null);
         }
