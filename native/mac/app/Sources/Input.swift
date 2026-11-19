@@ -69,6 +69,15 @@ final class InputEngine {
         postMouseMove(x: cx, y: cy)
     }
 
+    /// Şu anki imleç konumunun giriş kenarı boyunca oranı (çıkışta return için)
+    func currentReturn() -> (edge: String, ratio: Double)? {
+        guard active else { return nil }
+        let vertical = returnEdge == "left" || returnEdge == "right"
+        let r = vertical ? (cy - Double(screen.minY)) / max(1, Double(screen.height))
+                         : (cx - Double(screen.minX)) / max(1, Double(screen.width))
+        return (returnEdge, max(0, min(1, r)))
+    }
+
     func leave() {
         active = false
         releaseAll()

@@ -224,8 +224,12 @@ final class Session {
     @discardableResult
     func send(_ fields: [(String, JV)]) -> Bool {
         guard state == .secure, let k = keys else { return false }
+        let plain = Data(JV.obj(fields).encoded().utf8)
+        // Şifreli çerçeve (düz metin + 16 bayt etiket) 1 MiB'yi aşamaz; aşan mesaj gönderilmez,
+        // yoksa karşı taraf bağlantıyı keser. (Pano metninde \u00XX kaçışları boyutu büyütebilir.)
+        if plain.count + 16 > MAX_FRAME - 48 { return false }
         do {
-            let frame = try GecitCrypto.seal(Data(JV.obj(fields).encoded().utf8), key: k.c2h, counter: sendCtr)
+            let frame = try GecitCrypto.seal(plain, key: k.c2h, counter: sendCtr)
             sendCtr += 1
             conn.send(content: frame, completion: .contentProcessed { _ in })
             return true

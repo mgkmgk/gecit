@@ -59,26 +59,25 @@ final class ClipboardWatcher {
             }
             return
         }
-        if let png = Self.readPNG(pb) {
-            let h = Data(SHA256.hash(data: png))
-            if h != lastImageHash && png.count <= MAX_BLOB_BYTES {
-                lastImageHash = h
-                onImage?(png)
+        // PNG doğrudan varsa çözme gerekmez; yoksa (TIFF vb.) dönüştürme arka planda yapılır
+        if let png = pb.data(forType: .png) {
+            offerImage(png, change: cc)
+        } else if let raw = pb.data(forType: .tiff) {
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let png = NSBitmapImageRep(data: raw)?.representation(using: .png, properties: [:])
+                DispatchQueue.main.async { if let png = png { self?.offerImage(png, change: cc) } }
             }
         }
     }
 
-    /// Panodaki görseli PNG olarak oku (PNG doğrudan; TIFF vb. dönüştürülür)
-    static func readPNG(_ pb: NSPasteboard) -> Data? {
-        if let d = pb.data(forType: .png) { return d }
-        if let d = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: d) {
-            return rep.representation(using: .png, properties: [:])
+    private func offerImage(_ png: Data, change: Int) {
+        // Dönüştürme sürerken pano yeniden değiştiyse eski görseli gönderme
+        guard change == pb.changeCount, png.count <= MAX_BLOB_BYTES else { return }
+        let h = Data(SHA256.hash(data: png))
+        if h != lastImageHash {
+            lastImageHash = h
+            onImage?(png)
         }
-        if let img = NSImage(pasteboard: pb), let tiff = img.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiff) {
-            return rep.representation(using: .png, properties: [:])
-        }
-        return nil
     }
 
     /// Düzenli dosya ve ≤ 16 MiB ise yol + boyut + değişiklik zamanı anahtarı
@@ -105,12 +104,9 @@ final class ClipboardWatcher {
     func writePNG(_ png: Data) {
         lastImageHash = Data(SHA256.hash(data: png))
         pb.clearContents()
+        // Yalnızca PNG yazılır: çözme yok, ana iş parçacığı donmaz (macOS uygulamaları PNG okur)
         let item = NSPasteboardItem()
         item.setData(png, forType: .png)
-        // TIFF de koy: bazı eski uygulamalar yalnızca TIFF okur
-        if let rep = NSBitmapImageRep(data: png), let tiff = rep.representation(using: .tiff, properties: [:]) {
-            item.setData(tiff, forType: .tiff)
-        }
         pb.writeObjects([item])
         lastChange = pb.changeCount
     }

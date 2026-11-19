@@ -25,6 +25,17 @@ if !acquireSingleInstanceLock() {
     exit(0)
 }
 
+// SIGTERM/SIGINT (kill, oturum kapanışı betikleri) normal çıkış gibi işlensin:
+// imleç bu Mac'teyse sunucuya return gider, basılı tuşlar bırakılır
+var signalSources: [DispatchSourceSignal] = []
+for sig in [SIGTERM, SIGINT] {
+    signal(sig, SIG_IGN)
+    let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+    src.setEventHandler { NSApp.terminate(nil) }
+    src.resume()
+    signalSources.append(src)
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

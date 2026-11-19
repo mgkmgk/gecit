@@ -471,6 +471,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // İmleç bu Mac'teyse sunucuya return gönder; şifreli çerçevenin gitmesi için kısa bekle
+        if ctl.prepareForQuit() {
+            // .terminateLater sırasında AppKit modal döngüde bekler; ana kuyruk blokları orada
+            // çalışmaz, bu yüzden tüm kiplerde çalışan zamanlayıcı kullanılır
+            let t = Timer(timeInterval: 0.2, repeats: false) { _ in sender.reply(toApplicationShouldTerminate: true) }
+            RunLoop.main.add(t, forMode: .common)
+            RunLoop.main.add(t, forMode: .modalPanel)
+            return .terminateLater
+        }
+        return .terminateNow
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         ctl.disconnect(manual: true)
     }

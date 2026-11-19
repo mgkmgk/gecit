@@ -21,6 +21,9 @@ struct StoredState: Codable {
 final class Store {
     let service: String
     private let account = "state"
+    /// Okuma hata verdiyse (Anahtar Zinciri geçici hatası, bozuk kayıt) kayıt üzerine yazılmaz;
+    /// yoksa tüm eşleşmeler silinirdi. Bu oturum için bellekteki durum kullanılır.
+    private(set) var readOnly = false
 
     /// GECIT_STORE ortam değişkeni sınamada ayrı bir depo seçer
     init() {
@@ -34,8 +37,13 @@ final class Store {
 
     func load() -> StoredState {
         if let f = testFile {
-            if let data = try? Data(contentsOf: f), let st = try? JSONDecoder().decode(StoredState.self, from: data) {
-                return st
+            if FileManager.default.fileExists(atPath: f.path) {
+                if let data = try? Data(contentsOf: f), let st = try? JSONDecoder().decode(StoredState.self, from: data) {
+                    return st
+                }
+                readOnly = true
+                Log.add("Uyarı: kayıtlı eşleşmeler okunamadı; bu oturumda değişiklik kaydedilmeyecek.")
+                return StoredState(deviceId: UUID().uuidString.lowercased(), trusted: [:])
             }
             let fresh = StoredState(deviceId: UUID().uuidString.lowercased(), trusted: [:])
             save(fresh)
@@ -49,11 +57,29 @@ final class Store {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
-        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-           let data = item as? Data,
-           let st = try? JSONDecoder().decode(StoredState.self, from: data),
-           !st.deviceId.isEmpty, st.deviceId.count <= 64 {
-            return st
+        var rc = SecItemCopyMatching(query as CFDictionary, &item)
+        // Geçici hatada (ör. oturum kilidi açılırken) birkaç kez yeniden dene
+        var tries = 0
+        while rc != errSecSuccess && rc != errSecItemNotFound && tries < 3 {
+            usleep(300_000)
+            item = nil
+            rc = SecItemCopyMatching(query as CFDictionary, &item)
+            tries += 1
+        }
+        if rc == errSecSuccess {
+            if let data = item as? Data,
+               let st = try? JSONDecoder().decode(StoredState.self, from: data),
+               !st.deviceId.isEmpty, st.deviceId.count <= 64 {
+                return st
+            }
+            readOnly = true
+            Log.add("Uyarı: Anahtar Zinciri'ndeki Geçit kaydı bozuk; bu oturumda üzerine yazılmayacak.")
+            return StoredState(deviceId: UUID().uuidString.lowercased(), trusted: [:])
+        }
+        if rc != errSecItemNotFound {
+            readOnly = true
+            Log.add("Uyarı: Anahtar Zinciri okunamadı (\(rc)); eşleşmeler bu oturumda kaydedilmeyecek.")
+            return StoredState(deviceId: UUID().uuidString.lowercased(), trusted: [:])
         }
         let fresh = StoredState(deviceId: UUID().uuidString.lowercased(), trusted: [:])
         save(fresh)
@@ -61,7 +87,7 @@ final class Store {
     }
 
     func save(_ st: StoredState) {
-        guard let data = try? JSONEncoder().encode(st) else { return }
+        guard !readOnly, let data = try? JSONEncoder().encode(st) else { return }
         if let f = testFile {
             try? data.write(to: f, options: .atomic)
             return

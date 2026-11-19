@@ -90,7 +90,9 @@ final class Controller {
 
         clipboard.onText = { [weak self] text in
             guard let self = self, self.settings.clipboardSync, self.connected else { return }
-            self.send([("t", .str("clip")), ("text", .str(text))])
+            if !self.send([("t", .str("clip")), ("text", .str(text))]) {
+                Log.add("Pano metni çok büyük, gönderilmedi (\(text.utf16.count) karakter).")
+            }
         }
         clipboard.onImage = { [weak self] png in
             guard let self = self, self.settings.clipboardSync, self.connected, self.peerCaps.contains("blob") else { return }
@@ -188,7 +190,10 @@ final class Controller {
     private func promote(_ s: Session) {
         guard s === pending else { s.close(); return }
         pending = nil
-        if let old = session, old !== s { old.close() }
+        if let old = session, old !== s {
+            old.close()
+            input.releaseAll() // eski oturumda basılı kalan düğme/tuş kalmasın
+        }
         session = s
         peer = s.peer
         latencyMs = nil
@@ -249,6 +254,18 @@ final class Controller {
         peer = nil
         latencyMs = nil
         remoteActive = false
+    }
+
+    /// Uygulama kapanırken: imleç bu Mac'teyse kontrolü sunucuya geri ver (return), tuşları bırak.
+    /// true dönerse gönderim yapıldı; çağıran kısa süre bekleyip çıkmalı.
+    func prepareForQuit() -> Bool {
+        var sent = false
+        if remoteActive, connected, let r = input.currentReturn() {
+            sent = send([("t", .str("return")), ("edge", .str(r.edge)), ("ratio", .dbl(r.ratio))])
+        }
+        remoteActive = false
+        input.releaseAll()
+        return sent
     }
 
     func disconnect(manual: Bool) {

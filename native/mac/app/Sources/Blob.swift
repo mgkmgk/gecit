@@ -46,6 +46,25 @@ final class BlobReceiver {
     }
 
     private var cur: Transfer?
+    private var timer: Timer?
+
+    // Yarım kalan aktarım (16 MiB'ye kadar) bellekte beklemesin: parça gelmese de 30 sn'de atılır
+    private func startTimer() {
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            guard let c = self.cur else { self.stopTimer(); return }
+            if Date().timeIntervalSince(c.startedAt) > BLOB_TIMEOUT {
+                self.cur = nil
+                Log.add("Yarım kalan aktarım zaman aşımıyla atıldı.")
+            }
+        }
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
 
     static func isBlob(_ t: String?) -> Bool {
         t == "blob_begin" || t == "blob_chunk" || t == "blob_end"
@@ -72,25 +91,26 @@ final class BlobReceiver {
             d.reserveCapacity(size)
             cur = Transfer(id: id, kind: String(kind.prefix(32)), mime: String(mime.prefix(64)),
                            name: String((m.str("name") ?? "").prefix(1024)), size: size, chunks: chunks, data: d, next: 0, startedAt: Date())
+            startTimer()
             return nil
         case "blob_chunk":
-            guard var c = cur, Self.exactInt(m, "id") == c.id else { return nil }
-            guard Self.exactInt(m, "i") == c.next, let s = m.str("data"),
-                  Date().timeIntervalSince(c.startedAt) <= BLOB_TIMEOUT,
+            guard var t = cur, Self.exactInt(m, "id") == t.id else { return nil }
+            cur = nil // t tek başvuru kalsın: append yerinde olur, 16 MiB kopyalanmaz
+            guard Self.exactInt(m, "i") == t.next, let s = m.str("data"),
+                  Date().timeIntervalSince(t.startedAt) <= BLOB_TIMEOUT,
                   let part = GecitCrypto.unb64(s), !part.isEmpty, part.count <= BLOB_CHUNK_BYTES,
-                  c.data.count + part.count <= c.size else {
-                cur = nil
-                return nil
+                  t.data.count + part.count <= t.size else {
+                return nil // aktarım iptal (cur zaten nil)
             }
-            cur = nil // kopyalamayı önlemek için geçici olarak bırak
-            c.data.append(contentsOf: part)
-            c.next += 1
-            cur = c
+            t.data.append(contentsOf: part)
+            t.next += 1
+            cur = t
             return nil
         case "blob_end":
             guard let c = cur, Self.exactInt(m, "id") == c.id else { return nil }
             cur = nil
-            guard c.next == c.chunks, c.data.count == c.size else { return nil }
+            guard c.next == c.chunks, c.data.count == c.size,
+                  Date().timeIntervalSince(c.startedAt) <= BLOB_TIMEOUT else { return nil }
             let hex = SHA256.hash(data: c.data).map { String(format: "%02x", $0) }.joined()
             guard let want = m.str("sha256"), want.lowercased() == hex else { return nil }
             return (c.kind, c.mime, c.name, c.data)
@@ -121,8 +141,11 @@ final class BlobReceiver {
             s = keepExt ? b + "." + ext : b
         }
         if s.isEmpty { return "dosya" }
-        let stem = ((s as NSString).deletingPathExtension).uppercased()
-        let reserved = Set<String>(["CON", "PRN", "AUX", "NUL"]).union((1...9).flatMap { ["COM\($0)", "LPT\($0)"] })
+        let stem = String(s.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
+            .trimmingCharacters(in: .whitespaces).uppercased()
+        let digits = (0...9).map(String.init) + ["¹", "²", "³"]
+        let reserved = Set<String>(["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"])
+            .union(digits.flatMap { ["COM\($0)", "LPT\($0)"] })
         if reserved.contains(stem) { s = "_" + s }
         return s
     }
