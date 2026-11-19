@@ -67,6 +67,9 @@ namespace GecitWinAgent
         private static volatile bool _edgeEnabled = false;
         private static volatile string _triggerEdge = "right"; // right, left, top, bottom
         private static volatile int _edgeDelayMs = 0;
+        // Kenar boyunca geçişin açık olduğu aralık (0..1): uzak ekranla üst üste gelen kısım
+        private static double _edgeMin = 0.0;
+        private static double _edgeMax = 1.0;
         private static volatile bool _capturing = false;
 
         private static int _vLeft, _vTop, _vWidth, _vHeight;
@@ -320,6 +323,20 @@ namespace GecitWinAgent
                         _edgeEnabled = parts[2] == "1";
                         int delay;
                         if (int.TryParse(parts[3], out delay)) _edgeDelayMs = Math.Max(0, delay);
+                        double eMin = 0.0, eMax = 1.0;
+                        if (parts.Length >= 6
+                            && double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out eMin)
+                            && double.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out eMax)
+                            && eMax > eMin)
+                        {
+                            _edgeMin = Math.Max(0.0, eMin);
+                            _edgeMax = Math.Min(1.0, eMax);
+                        }
+                        else
+                        {
+                            _edgeMin = 0.0;
+                            _edgeMax = 1.0;
+                        }
                         RefreshScreenMetrics();
                     }
                     else if (cmd == "CAPTURE" && parts.Length >= 2)
@@ -521,6 +538,9 @@ namespace GecitWinAgent
                             }
                         }
                     }
+
+                    // Uzak ekranın hizalanmadığı kısımda kenar normal ekran kenarı gibi davranır
+                    if (hit && (ratio < _edgeMin || ratio > _edgeMax)) hit = false;
 
                     if (hit)
                     {

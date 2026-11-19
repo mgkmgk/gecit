@@ -1,2 +1,4 @@
 node_modules/
 .env
+native/win/GecitWinAgent.exe
+native/mac/GecitMacAgent

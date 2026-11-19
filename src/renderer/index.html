@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:;" />
   <title>Geçit</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -26,6 +26,7 @@
         <span class="dot"></span>
         <span id="statusText">Bağlantı Bekleniyor</span>
       </div>
+      <div id="secureBadge" class="latency-badge hidden" title="Tüm trafik uçtan uca şifreli (AES-256-GCM)">🔒 Şifreli</div>
       <div id="latencyBadge" class="latency-badge hidden">-- ms</div>
     </div>
 
@@ -43,7 +44,7 @@
       <div class="panel-header">
         <div>
           <h2>Ekran Yerleşimi</h2>
-          <p class="subtitle">Uzak ekranı konumlandırmak için kenar slotlarına tıkla</p>
+          <p class="subtitle" id="layoutSubtitle">Uzak ekranı sürükle: masandaki gerçek konumuna bırak</p>
         </div>
         <label class="switch-inline" title="Kenardan geçişi aç/kapat">
           <input type="checkbox" id="chkBridge" checked />
@@ -56,53 +57,30 @@
         ⚠️ macOS Erişilebilirlik izni eksik: <strong>Sistem Ayarları → Gizlilik ve Güvenlik → Erişilebilirlik</strong> bölümünden Geçit / Terminal iznini açın.
       </div>
 
-      <div class="desk-canvas">
-        <div class="layout-grid" id="layoutGrid">
-          <!-- Üst Slot -->
-          <div class="slot slot-top" data-edge="top">
-            <span class="slot-hint">Üst</span>
-          </div>
+      <!-- Serbest yerleşim tuvali: uzak ekran, bu ekranın çevresinde istenen kenara ve hizaya sürüklenir -->
+      <div class="desk-canvas" id="deskCanvas">
+        <div id="portalSeam" class="portal-seam"></div>
 
-          <!-- Sol Slot -->
-          <div class="slot slot-left" data-edge="left">
-            <span class="slot-hint">Sol</span>
-          </div>
-
-          <!-- Merkez: Bu Bilgisayar -->
-          <div id="localMonitor" class="monitor local active-cursor">
-            <div class="monitor-bezel">
-              <div class="monitor-os" id="localOsBadge">WIN</div>
-              <div class="monitor-title" id="localName">Bu Bilgisayar</div>
-              <div class="monitor-role" id="localRoleLabel">Ana Bilgisayar</div>
-              <div class="cursor-badge" id="localCursorBadge">İmleç Burada</div>
-            </div>
-            <div class="monitor-stand"></div>
-          </div>
-
-          <!-- Sağ Slot -->
-          <div class="slot slot-right" data-edge="right">
-            <span class="slot-hint">Sağ</span>
-          </div>
-
-          <!-- Alt Slot -->
-          <div class="slot slot-bottom" data-edge="bottom">
-            <span class="slot-hint">Alt</span>
+        <div id="localMonitor" class="monitor local active-cursor">
+          <div class="monitor-bezel">
+            <div class="monitor-os" id="localOsBadge">WIN</div>
+            <div class="monitor-title" id="localName">Bu Bilgisayar</div>
+            <div class="monitor-role" id="localRoleLabel">Ana Bilgisayar</div>
+            <div class="cursor-badge" id="localCursorBadge">İmleç Burada</div>
           </div>
         </div>
 
-        <!-- Uzak Ekran Kartı (aktif slota yerleşir) -->
-        <template id="remoteMonitorTemplate">
-          <div id="remoteMonitor" class="monitor remote">
-            <div class="portal-seam" id="portalSeam"></div>
-            <div class="monitor-bezel">
-              <div class="monitor-os" id="remoteOsBadge">MAC</div>
-              <div class="monitor-title" id="remoteName">Uzak Ekran</div>
-              <div class="monitor-role" id="remoteStateLabel">Bekleniyor...</div>
-              <div class="cursor-badge" id="remoteCursorBadge">İmleç Burada</div>
-            </div>
-            <div class="monitor-stand"></div>
+        <div id="remoteMonitor" class="monitor remote" tabindex="0" role="button"
+             aria-label="Uzak ekran. Sürükleyerek ya da ok tuşlarıyla konumlandır.">
+          <div class="monitor-bezel">
+            <div class="monitor-os" id="remoteOsBadge">MAC</div>
+            <div class="monitor-title" id="remoteName">Uzak Ekran</div>
+            <div class="monitor-role" id="remoteStateLabel">Bekleniyor...</div>
+            <div class="cursor-badge" id="remoteCursorBadge">İmleç Burada</div>
           </div>
-        </template>
+        </div>
+
+        <div class="canvas-hint" id="canvasHint">Sürükle veya ok tuşlarını kullan · parlak çizgi geçiş noktasıdır</div>
       </div>
 
       <!-- Alt Bilgi Çubuğu -->
@@ -135,13 +113,14 @@
         <div class="info-row">
           <span class="info-label">Eşleştirme PIN</span>
           <div class="pin-group">
-            <span id="hostPin" class="pin-code">----</span>
+            <span id="hostPin" class="pin-code">--- ---</span>
             <button id="btnRegenPin" class="icon-btn" title="Yeni PIN oluştur">↻</button>
           </div>
         </div>
-        <p class="helper-text">
-          Mac bilgisayarda Geçit'i <strong>İstemci</strong> modunda açıp bu bilgisayarı seç ve PIN kodunu gir.
+        <p class="helper-text" id="hostHelper">
+          PIN yalnızca <strong>ilk eşleşmede</strong> gerekir. Eşleşen cihaz hatırlanır ve sonraki açılışlarda kendiliğinden bağlanır.
         </p>
+        <div id="pinLock" class="error-text hidden"></div>
         <button id="btnHostDisconnect" class="btn-secondary hidden">Bağlantıyı Kes</button>
       </div>
 
@@ -153,13 +132,22 @@
         </div>
         <div class="form-row">
           <input id="inpIp" type="text" placeholder="Sunucu IP (örn. 192.168.1.25)" />
-          <input id="inpPin" type="text" maxlength="6" placeholder="PIN" class="pin-input" />
+          <input id="inpPin" type="text" inputmode="numeric" maxlength="6" placeholder="PIN" class="pin-input" />
         </div>
+        <p class="helper-text">Hatırlanan sunucuya PIN girmeden bağlanılır.</p>
         <div class="btn-row">
           <button id="btnConnect" class="btn-primary">Bağlan</button>
           <button id="btnClientDisconnect" class="btn-secondary hidden">Kes</button>
         </div>
         <div id="authError" class="error-text hidden"></div>
+      </div>
+
+      <!-- Hatırlanan Cihazlar -->
+      <div class="card">
+        <div class="card-title">Hatırlanan Cihazlar</div>
+        <div id="trustedList" class="peers-list">
+          <div class="empty-peers">Henüz eşleşmiş cihaz yok.</div>
+        </div>
       </div>
 
       <!-- Ayarlar -->
@@ -180,6 +168,22 @@
             <div class="setting-desc">Metin kopyala-yapıştır eşitleme</div>
           </div>
           <input type="checkbox" id="chkClip" checked />
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <div class="setting-name">Açılışta Başlat</div>
+            <div class="setting-desc">Bilgisayar açılınca arka planda simge olarak çalışsın</div>
+          </div>
+          <input type="checkbox" id="chkLogin" checked />
+        </label>
+
+        <label class="setting-row mac-only">
+          <div>
+            <div class="setting-name">Dock'ta Göster</div>
+            <div class="setting-desc">Kapalıyken sadece menü çubuğunda simge olur</div>
+          </div>
+          <input type="checkbox" id="chkDock" />
         </label>
 
         <div class="slider-row">

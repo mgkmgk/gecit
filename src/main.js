@@ -1,32 +1,41 @@
-const { app, BrowserWindow, ipcMain, Tray, Menu, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, clipboard, nativeImage, safeStorage, screen } = require('electron');
 const path = require('path');
-const { GecitNetwork } = require('./network');
+const fs = require('fs');
+const os = require('os');
+const net = require('net');
+const { GecitNetwork, isLanAddress } = require('./network');
 const { AgentBridge } = require('./agent-bridge');
 const { OPPOSITE_EDGE, mapWinVkToMacKeyCode } = require('./protocol');
+
+if (process.platform === 'win32') app.setAppUserModelId('com.gecit.app');
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-    }
-  });
+  app.on('second-instance', () => showWindow());
 }
 
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
 
+// Açılışta (login item) --hidden ile başlatılırsa pencere gösterilmez, sadece tepsi simgesi olur
+const startHidden = process.argv.includes('--hidden');
+
 const network = new GecitNetwork();
 const agent = new AgentBridge();
 
+const EDGES = ['right', 'left', 'top', 'bottom'];
+const MAX_CLIP_CHARS = 200000;
+
 const state = {
   bridgeEnabled: true,
-  edge: 'right', // 'right' | 'left' | 'top' | 'bottom'
+  // Uzak ekranın konumu: hangi kenarda ve o kenar boyunca ne kadar kaydırılmış
+  // (offset, bu ekranın kenar uzunluğu cinsinden; 0 = üst/sol hizalı)
+  layout: { edge: 'right', offset: 0 },
+  localScreen: { w: 1920, h: 1080 },
+  remoteScreen: { w: 1440, h: 900 },
   activeTarget: 'local', // 'local' | 'remote'
   swapCtrlCmd: true,
   clipboardSync: true,
@@ -35,12 +44,224 @@ const state = {
   agentReady: false,
   accessibilityGranted: true,
   lastError: null,
+  launchAtLogin: true, // Bilgisayar açılınca arka planda başlat
+  showInDock: false, // macOS: Dock'ta görünsün mü (kapalıyken sadece menü çubuğu simgesi)
+  platform: process.platform,
 };
+
+// --- Kalıcı Ayarlar ---
+const PERSISTED_KEYS = [
+  'bridgeEnabled', 'swapCtrlCmd', 'clipboardSync',
+  'mouseSensitivity', 'edgeDelayMs', 'launchAtLogin', 'showInDock',
+];
+
+function settingsPath() {
+  return path.join(app.getPath('userData'), 'settings.json');
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function toInt(value, min, max) {
+  const n = Math.trunc(Number(value));
+  return Number.isFinite(n) ? clamp(n, min, max) : 0;
+}
+
+function validScreen(s) {
+  if (!s || typeof s !== 'object') return null;
+  const w = Math.round(Number(s.w));
+  const h = Math.round(Number(s.h));
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w < 200 || h < 200 || w > 20000 || h > 20000) return null;
+  return { w, h };
+}
+
+function loadSettings() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
+    for (const key of PERSISTED_KEYS) {
+      if (key in saved && typeof saved[key] === typeof state[key]) state[key] = saved[key];
+    }
+    if (saved.layout && EDGES.includes(saved.layout.edge) && Number.isFinite(saved.layout.offset)) {
+      state.layout = { edge: saved.layout.edge, offset: saved.layout.offset };
+    } else if (EDGES.includes(saved.edge)) {
+      state.layout = { edge: saved.edge, offset: 0 }; // eski sürüm ayarı
+    }
+    const remote = validScreen(saved.remoteScreen);
+    if (remote) state.remoteScreen = remote;
+  } catch {}
+}
+
+// --- Güvenilen cihaz deposu ---
+// Cihaz kimliği ve hatırlama anahtarları işletim sisteminin kasasıyla şifrelenir
+// (Windows: DPAPI, macOS: Anahtar Zinciri). Kasa yoksa yalnızca kullanıcının okuyabildiği dosyaya yazılır.
+function makeTrustStore() {
+  const encPath = path.join(app.getPath('userData'), 'trust.bin');
+  const plainPath = path.join(app.getPath('userData'), 'trust.json');
+  const canEncrypt = () => {
+    try { return safeStorage.isEncryptionAvailable(); } catch { return false; }
+  };
+  return {
+    load() {
+      try {
+        if (fs.existsSync(encPath) && canEncrypt()) {
+          return JSON.parse(safeStorage.decryptString(fs.readFileSync(encPath)));
+        }
+      } catch {}
+      try {
+        if (fs.existsSync(plainPath)) return JSON.parse(fs.readFileSync(plainPath, 'utf8'));
+      } catch {}
+      return null;
+    },
+    save(data) {
+      const json = JSON.stringify(data);
+      fs.mkdirSync(path.dirname(encPath), { recursive: true });
+      if (canEncrypt()) {
+        fs.writeFileSync(encPath, safeStorage.encryptString(json), { mode: 0o600 });
+        if (fs.existsSync(plainPath)) fs.unlinkSync(plainPath);
+      } else {
+        fs.writeFileSync(plainPath, json, { mode: 0o600 });
+      }
+    },
+  };
+}
+
+// --- Ekran Yerleşimi Hesapları ---
+function edgeLengths() {
+  const vertical = state.layout.edge === 'left' || state.layout.edge === 'right';
+  return {
+    L: Math.max(1, vertical ? state.localScreen.h : state.localScreen.w),
+    R: Math.max(1, vertical ? state.remoteScreen.h : state.remoteScreen.w),
+  };
+}
+
+// İki ekranın en az bir miktar üst üste gelmesini sağla (aksi halde geçiş yapılamaz)
+function clampOffset(offset) {
+  const { L, R } = edgeLengths();
+  const minOverlap = 0.15 * Math.min(L, R);
+  return clamp(Number(offset) || 0, -(R - minOverlap) / L, (L - minOverlap) / L);
+}
+
+// Bu ekranın kenarında, uzak ekrana geçişin açık olduğu aralık (0..1)
+function edgeRange() {
+  const { L, R } = edgeLengths();
+  const start = state.layout.offset * L;
+  const a = Math.max(0, start);
+  const b = Math.min(L, start + R);
+  if (b <= a) return { min: 0, max: 1 };
+  return { min: a / L, max: b / L };
+}
+
+function localToRemoteRatio(ratio) {
+  const { L, R } = edgeLengths();
+  return clamp((ratio * L - state.layout.offset * L) / R, 0, 1);
+}
+
+function remoteToLocalRatio(ratio) {
+  const { L, R } = edgeLengths();
+  return clamp((state.layout.offset * L + ratio * R) / L, 0.02, 0.98);
+}
+
+function refreshLocalScreen() {
+  try {
+    const { width, height } = screen.getPrimaryDisplay().size;
+    state.localScreen = { w: width, h: height };
+  } catch {}
+}
+
+// Bağlantı kurulunca: ekran boyutunu bildir; sunucu ayrıca yerleşimi gönderir
+function sendScreenInfo() {
+  if (!network.connected) return;
+  network.send({ t: 'info', screen: state.localScreen });
+  if (network.role === 'host') {
+    network.send({ t: 'layout', edge: state.layout.edge, offset: state.layout.offset });
+  }
+}
+
+function saveSettings() {
+  try {
+    const out = {};
+    for (const key of PERSISTED_KEYS) out[key] = state[key];
+    if (network.role === 'host') {
+      // İstemcide yerleşim sunucudan gelir; yalnızca sunucu kendi yerleşimini saklar
+      out.layout = state.layout;
+      out.remoteScreen = state.remoteScreen;
+    }
+    fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
+    fs.writeFileSync(settingsPath(), JSON.stringify(out, null, 2));
+  } catch {}
+}
+
+// --- Açılışta Başlat ---
+const MAC_LAUNCH_AGENT = path.join(os.homedir(), 'Library', 'LaunchAgents', 'com.gecit.app.plist');
+
+function loginArgs() {
+  // Geliştirme modunda electron.exe'ye proje klasörü de verilmeli
+  return app.isPackaged ? ['--hidden'] : [app.getAppPath(), '--hidden'];
+}
+
+function xmlEscape(str) {
+  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function applyLaunchAtLogin() {
+  const enabled = !!state.launchAtLogin;
+  try {
+    if (process.platform === 'win32') {
+      app.setLoginItemSettings({ openAtLogin: enabled, name: 'Gecit', path: process.execPath, args: loginArgs() });
+    } else if (process.platform === 'darwin') {
+      // LaunchAgent: hem geliştirme modunda (electron .) hem paketli uygulamada çalışır
+      if (enabled) {
+        const programArgs = [process.execPath, ...loginArgs()]
+          .map((a) => `    <string>${xmlEscape(a)}</string>`)
+          .join('\n');
+        const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.gecit.app</string>
+  <key>ProgramArguments</key>
+  <array>
+${programArgs}
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+</dict>
+</plist>
+`;
+        fs.mkdirSync(path.dirname(MAC_LAUNCH_AGENT), { recursive: true });
+        fs.writeFileSync(MAC_LAUNCH_AGENT, plist);
+      } else if (fs.existsSync(MAC_LAUNCH_AGENT)) {
+        fs.unlinkSync(MAC_LAUNCH_AGENT);
+      }
+    }
+  } catch (err) {
+    emitLog(`Açılışta başlatma ayarı uygulanamadı: ${err.message}`, 'error');
+  }
+}
+
+// --- macOS Dock Görünürlüğü ---
+function applyDock() {
+  if (process.platform !== 'darwin' || !app.dock) return;
+  if (state.showInDock) app.dock.show();
+  else app.dock.hide();
+}
+
+function showWindow() {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  if (process.platform === 'darwin') app.focus({ steal: true });
+}
 
 let lastClipText = '';
 let clipTimer = null;
 
-function createPortalIcon(size = 32) {
+function createPortalIcon(size = 32, scaleFactor = 1) {
   const buf = Buffer.alloc(size * size * 4);
   const cx = (size - 1) / 2;
   const cy = (size - 1) / 2;
@@ -75,7 +296,7 @@ function createPortalIcon(size = 32) {
       }
     }
   }
-  return nativeImage.createFromBitmap(buf, { width: size, height: size });
+  return nativeImage.createFromBitmap(buf, { width: size, height: size, scaleFactor });
 }
 
 function getFullState() {
@@ -106,7 +327,8 @@ function emitLog(message, level = 'info') {
 function syncAgentConfig() {
   if (process.platform === 'win32' && agent.ready) {
     const enabled = network.role === 'host' && network.connected && state.bridgeEnabled;
-    agent.configureEdge(state.edge, enabled, state.edgeDelayMs);
+    const range = edgeRange();
+    agent.configureEdge(state.layout.edge, enabled, state.edgeDelayMs, range.min, range.max);
   }
 }
 
@@ -120,22 +342,36 @@ function updateTrayTooltip() {
 
 function createWindow() {
   const icon = createPortalIcon(32);
+  // Başlık çubuğu: Windows'ta yerel —/☐/✕ düğmeleri, macOS'ta yerel trafik ışıkları
+  const platformChrome = process.platform === 'darwin'
+    ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 } }
+    : {
+        titleBarStyle: 'hidden',
+        titleBarOverlay: { color: '#0f1622', symbolColor: '#94a3b8', height: 52 },
+      };
+
   mainWindow = new BrowserWindow({
     width: 900,
     height: 640,
     minWidth: 780,
     minHeight: 560,
-    frame: false,
+    show: !startHidden,
     backgroundColor: '#0b0f17',
     icon,
+    ...platformChrome,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  // Arayüz yalnızca kendi yerel dosyasını gösterir: başka sayfaya gitme ve yeni pencere açma kapalı
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (e) => e.preventDefault());
 
   mainWindow.on('close', (e) => {
     if (!isQuitting) {
@@ -145,22 +381,28 @@ function createWindow() {
   });
 }
 
-function createTray() {
-  tray = new Tray(createPortalIcon(16));
-  const menu = Menu.buildFromTemplate([
+function buildTrayMenu() {
+  if (!tray) return;
+  const items = [
+    { label: 'Geçit Penceresini Aç', click: () => showWindow() },
+    { label: 'Kontrolü Bu Ekrana Geri Al', click: () => forceLocalControl() },
+    { type: 'separator' },
     {
-      label: 'Geçit Penceresini Aç',
-      click: () => {
-        if (mainWindow) {
-          mainWindow.show();
-          mainWindow.focus();
-        }
-      },
+      label: 'Bilgisayar Açılınca Başlat',
+      type: 'checkbox',
+      checked: !!state.launchAtLogin,
+      click: (item) => updateSettings({ launchAtLogin: item.checked }),
     },
-    {
-      label: 'Kontrolü Bu Ekrana Geri Al',
-      click: () => forceLocalControl(),
-    },
+  ];
+  if (process.platform === 'darwin') {
+    items.push({
+      label: "Dock'ta Göster",
+      type: 'checkbox',
+      checked: !!state.showInDock,
+      click: (item) => updateSettings({ showInDock: item.checked }),
+    });
+  }
+  items.push(
     { type: 'separator' },
     {
       label: 'Çıkış',
@@ -169,14 +411,19 @@ function createTray() {
         app.quit();
       },
     },
-  ]);
-  tray.setContextMenu(menu);
-  tray.on('double-click', () => {
-    if (mainWindow) {
-      mainWindow.show();
-      mainWindow.focus();
-    }
-  });
+  );
+  tray.setContextMenu(Menu.buildFromTemplate(items));
+}
+
+function createTray() {
+  // macOS menü çubuğu için retina (2x) simge
+  tray = new Tray(process.platform === 'darwin' ? createPortalIcon(32, 2) : createPortalIcon(16));
+  buildTrayMenu();
+  if (process.platform === 'win32') {
+    // Windows: tek tıkla pencereyi aç (sağ tık menüyü açar)
+    tray.on('click', () => showWindow());
+  }
+  tray.on('double-click', () => showWindow());
   updateTrayTooltip();
 }
 
@@ -229,7 +476,7 @@ agent.on('edge', ({ edge, ratio }) => {
   }
   state.activeTarget = 'remote';
   const entryEdge = OPPOSITE_EDGE[edge] || 'left';
-  network.send({ t: 'enter', edge: entryEdge, ratio });
+  network.send({ t: 'enter', edge: entryEdge, ratio: localToRemoteRatio(ratio) });
   broadcastState();
 });
 
@@ -299,7 +546,8 @@ network.on('state-changed', () => {
 network.on('connected', (peer) => {
   state.lastError = null;
   state.activeTarget = 'local';
-  emitLog(`${peer.name} (${peer.platform === 'darwin' ? 'macOS' : 'Windows'}) ile geçit açıldı!`, 'ok');
+  emitLog(`${peer.name} (${peer.platform === 'darwin' ? 'macOS' : 'Windows'}) ile şifreli geçit açıldı!`, 'ok');
+  sendScreenInfo();
   syncAgentConfig();
   broadcastState();
 });
@@ -323,17 +571,50 @@ network.on('auth-error', (reason) => {
 network.on('log', (msg) => emitLog(msg));
 
 network.on('message', (msg) => {
-  if (msg.t === 'clip' && state.clipboardSync && typeof msg.text === 'string') {
-    lastClipText = msg.text;
-    try { clipboard.writeText(msg.text); } catch {}
+  // Ağdan gelen her alan doğrulanır/sayıya çevrilir: yerel motora ham metin asla iletilmez
+  if (msg.t === 'clip') {
+    if (state.clipboardSync && typeof msg.text === 'string' && msg.text.length <= MAX_CLIP_CHARS) {
+      lastClipText = msg.text;
+      try { clipboard.writeText(msg.text); } catch {}
+    }
+    return;
+  }
+
+  if (msg.t === 'info') {
+    const remote = validScreen(msg.screen);
+    if (remote) {
+      state.remoteScreen = remote;
+      if (network.peerInfo) network.peerInfo.screen = remote;
+      if (network.role === 'host') {
+        state.layout.offset = clampOffset(state.layout.offset);
+        saveSettings();
+        syncAgentConfig();
+        network.send({ t: 'layout', edge: state.layout.edge, offset: state.layout.offset });
+      }
+      broadcastState();
+    }
     return;
   }
 
   // Host receives return from Client
   if (network.role === 'host') {
     if (msg.t === 'return') {
+      const ratio = Number(msg.ratio);
       state.activeTarget = 'local';
-      agent.warp(state.edge, msg.ratio ?? 0.5);
+      agent.warp(state.layout.edge, remoteToLocalRatio(Number.isFinite(ratio) ? clamp(ratio, 0, 1) : 0.5));
+      broadcastState();
+    }
+    return;
+  }
+
+  // İstemci: sunucunun yerleşimini kendi bakış açısına çevirip göster (salt okunur)
+  if (msg.t === 'layout') {
+    const offset = Number(msg.offset);
+    if (EDGES.includes(msg.edge) && Number.isFinite(offset)) {
+      const vertical = msg.edge === 'left' || msg.edge === 'right';
+      const hostLen = Math.max(1, vertical ? state.remoteScreen.h : state.remoteScreen.w);
+      const myLen = Math.max(1, vertical ? state.localScreen.h : state.localScreen.w);
+      state.layout = { edge: OPPOSITE_EDGE[msg.edge], offset: clamp((-offset * hostLen) / myLen, -10, 10) };
       broadcastState();
     }
     return;
@@ -342,21 +623,22 @@ network.on('message', (msg) => {
   // Client receives input from Host (macOS)
   if (process.platform === 'darwin') {
     if (msg.t === 'enter') {
+      const ratio = Number(msg.ratio);
       state.activeTarget = 'remote';
-      agent.macEnter(msg.edge || 'left', msg.ratio ?? 0.5);
+      agent.macEnter(EDGES.includes(msg.edge) ? msg.edge : 'left', Number.isFinite(ratio) ? clamp(ratio, 0, 1) : 0.5);
       broadcastState();
     } else if (msg.t === 'leave') {
       state.activeTarget = 'local';
       agent.macLeave();
       broadcastState();
     } else if (msg.t === 'mm') {
-      agent.macMouseMove(msg.dx, msg.dy);
+      agent.macMouseMove(toInt(msg.dx, -10000, 10000), toInt(msg.dy, -10000, 10000));
     } else if (msg.t === 'mb') {
-      agent.macMouseButton(msg.b, msg.d === 1);
+      if (['left', 'right', 'middle'].includes(msg.b)) agent.macMouseButton(msg.b, msg.d === 1);
     } else if (msg.t === 'mw') {
-      agent.macMouseWheel(msg.dx, msg.dy);
+      agent.macMouseWheel(toInt(msg.dx, -12000, 12000), toInt(msg.dy, -12000, 12000));
     } else if (msg.t === 'kb') {
-      agent.macKey(msg.k, msg.d === 1);
+      agent.macKey(toInt(msg.k, 0, 255), msg.d === 1);
     }
   }
 });
@@ -374,16 +656,36 @@ ipcMain.handle('gecit:set-role', (_e, role) => {
   return getFullState();
 });
 
-ipcMain.handle('gecit:set-edge', (_e, edge) => {
-  if (['right', 'left', 'top', 'bottom'].includes(edge)) {
-    state.edge = edge;
+ipcMain.handle('gecit:set-layout', (_e, layout) => {
+  // Yerleşimi yalnızca sunucu (ana bilgisayar) belirler
+  if (network.role === 'host' && layout && EDGES.includes(layout.edge) && Number.isFinite(Number(layout.offset))) {
+    state.layout.edge = layout.edge;
+    state.layout.offset = clampOffset(layout.offset);
+    saveSettings();
     syncAgentConfig();
+    sendScreenInfo();
     broadcastState();
   }
   return getFullState();
 });
 
-ipcMain.handle('gecit:set-settings', (_e, partial) => {
+ipcMain.handle('gecit:forget-device', (_e, id) => {
+  if (typeof id === 'string') network.forgetDevice(id);
+  return getFullState();
+});
+
+ipcMain.handle('gecit:set-settings', (_e, partial) => updateSettings(partial || {}));
+
+function updateSettings(partial) {
+  if (typeof partial.launchAtLogin === 'boolean' && partial.launchAtLogin !== state.launchAtLogin) {
+    state.launchAtLogin = partial.launchAtLogin;
+    applyLaunchAtLogin();
+    emitLog(state.launchAtLogin ? 'Geçit bilgisayar açılınca otomatik başlayacak.' : 'Açılışta otomatik başlatma kapatıldı.');
+  }
+  if (typeof partial.showInDock === 'boolean' && partial.showInDock !== state.showInDock) {
+    state.showInDock = partial.showInDock;
+    applyDock();
+  }
   if (typeof partial.bridgeEnabled === 'boolean') state.bridgeEnabled = partial.bridgeEnabled;
   if (typeof partial.swapCtrlCmd === 'boolean') state.swapCtrlCmd = partial.swapCtrlCmd;
   if (typeof partial.clipboardSync === 'boolean') state.clipboardSync = partial.clipboardSync;
@@ -393,28 +695,40 @@ ipcMain.handle('gecit:set-settings', (_e, partial) => {
   if (typeof partial.edgeDelayMs === 'number') {
     state.edgeDelayMs = Math.max(0, Math.min(400, partial.edgeDelayMs));
   }
+  saveSettings();
+  buildTrayMenu();
   syncAgentConfig();
   broadcastState();
   return getFullState();
-});
+}
 
-ipcMain.handle('gecit:connect', (_e, { ip, pin }) => {
+ipcMain.handle('gecit:connect', (_e, target) => {
+  const ip = String((target && target.ip) || '').trim();
+  const pin = String((target && target.pin) || '').replace(/\D/g, '').slice(0, 6);
   state.lastError = null;
-  network.connectToHost(ip, pin);
+  if (net.isIPv4(ip) && isLanAddress(ip)) {
+    network.connectToHost(ip, pin);
+  } else {
+    state.lastError = 'Geçerli bir yerel ağ IP adresi girin (örn. 192.168.1.25).';
+  }
   broadcastState();
   return getFullState();
 });
 
 ipcMain.handle('gecit:disconnect', () => {
-  network.disconnect();
+  // Kullanıcı kesti: kontrolü geri al ve kendiliğinden yeniden bağlanma
+  if (process.platform === 'win32') agent.setCapture(false);
+  state.activeTarget = 'local';
+  network.disconnect({ manual: true });
+  emitLog('Bağlantı kesildi.', 'warn');
+  syncAgentConfig();
   broadcastState();
   return getFullState();
 });
 
 ipcMain.handle('gecit:regenerate-pin', () => {
-  const newPin = String(Math.floor(1000 + Math.random() * 9000));
-  network.setPin(newPin);
-  emitLog(`Yeni eşleştirme PIN kodu oluşturuldu: ${newPin}`);
+  network.regeneratePin();
+  emitLog('Yeni eşleştirme PIN kodu oluşturuldu.');
   broadcastState();
   return getFullState();
 });
@@ -433,6 +747,19 @@ ipcMain.on('window:quit', () => {
 
 // --- App Lifecycle ---
 app.whenReady().then(() => {
+  loadSettings();
+  refreshLocalScreen();
+  screen.on('display-metrics-changed', () => {
+    refreshLocalScreen();
+    sendScreenInfo();
+    syncAgentConfig();
+    broadcastState();
+  });
+  // Cihaz kimliği ve hatırlanan cihazlar (işletim sistemi kasasıyla şifreli)
+  network.store = makeTrustStore();
+  network.loadStore();
+  applyDock();
+  applyLaunchAtLogin(); // Her açılışta kaydı tazele (klasör taşınırsa yol güncellenir)
   createWindow();
   createTray();
   agent.start();
@@ -446,6 +773,9 @@ app.on('before-quit', () => {
   agent.stop();
   network.stop();
 });
+
+// macOS: Dock simgesine tıklanınca pencereyi göster
+app.on('activate', () => showWindow());
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin' && isQuitting) {

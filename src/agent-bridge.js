@@ -18,8 +18,28 @@ class AgentBridge extends EventEmitter {
     const rootDir = path.join(__dirname, '..');
 
     if (process.platform === 'win32') {
-      const ps1Path = path.join(rootDir, 'native', 'win', 'GecitWinAgent.ps1');
-      this._spawnAgent('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1Path]);
+      // Derlenmiş motor doğrudan çalıştırılır (PowerShell ve "ExecutionPolicy Bypass" kullanılmaz).
+      const exePath = path.join(rootDir, 'native', 'win', 'GecitWinAgent.exe');
+      const csPath = path.join(rootDir, 'native', 'win', 'GecitWinAgent.cs');
+
+      let needsBuild = !fs.existsSync(exePath);
+      try {
+        // Kaynak kod motordan yeniyse yeniden derle
+        if (!needsBuild) needsBuild = fs.statSync(csPath).mtimeMs > fs.statSync(exePath).mtimeMs;
+      } catch {}
+
+      if (needsBuild) {
+        const csc = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+        try {
+          execFileSync(csc, ['/nologo', '/optimize+', '/target:exe', `/out:${exePath}`, csPath], { windowsHide: true });
+        } catch (err) {
+          if (!fs.existsSync(exePath)) {
+            this.emit('error', `Windows motoru derlenemedi (.NET Framework 4 gerekli): ${err.message}`);
+            return;
+          }
+        }
+      }
+      this._spawnAgent(exePath, []);
     } else if (process.platform === 'darwin') {
       const binPath = path.join(rootDir, 'native', 'mac', 'GecitMacAgent');
       const swiftPath = path.join(rootDir, 'native', 'mac', 'GecitMacAgent.swift');
@@ -112,8 +132,9 @@ class AgentBridge extends EventEmitter {
     } catch {}
   }
 
-  configureEdge(edge, enabled, delayMs = 0) {
-    this.send(`CONFIG|${edge}|${enabled ? 1 : 0}|${delayMs}`);
+  // min/max: kenar boyunca geçişin açık olduğu aralık (0..1)
+  configureEdge(edge, enabled, delayMs = 0, min = 0, max = 1) {
+    this.send(`CONFIG|${edge}|${enabled ? 1 : 0}|${Math.round(delayMs)}|${Number(min).toFixed(4)}|${Number(max).toFixed(4)}`);
   }
 
   setCapture(enabled) {
