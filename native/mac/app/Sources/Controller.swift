@@ -97,7 +97,16 @@ final class Controller {
             let ok = BlobSender.send(kind: "clip-image", mime: "image/png", data: png) { self.send($0) }
             if ok { Log.add("Panodaki görsel gönderildi (\(png.count / 1024) KB).") }
         }
+        clipboard.onFile = { [weak self] url in
+            guard let self = self, self.settings.clipboardSync, self.connected, self.peerCaps.contains("file") else { return }
+            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty,
+                  data.count <= MAX_BLOB_BYTES else { return }
+            let name = url.lastPathComponent
+            let ok = BlobSender.send(kind: "clip-file", mime: "application/octet-stream", data: data, name: name) { self.send($0) }
+            if ok { Log.add("Panodaki dosya gönderildi: \(name) (\(Self.kb(data.count)))") }
+        }
         clipboard.start()
+        Incoming.cleanup()
 
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -282,7 +291,7 @@ final class Controller {
         send([("t", .str("info")),
               ("screen", .obj([("w", .int(Int64(localScreen.w))), ("h", .int(Int64(localScreen.h)))])),
               ("kb", .str(localKeyboard)),
-              ("caps", .arr([.str("blob")]))])
+              ("caps", .arr([.str("blob"), .str("file")]))])
     }
 
     // MARK: - Gelen mesajlar
@@ -353,16 +362,29 @@ final class Controller {
             input.key(code: UInt16(m.int("k", 0, 255)), down: down, text: down ? Self.cleanKeyText(m.str("c")) : [])
         default:
             if BlobReceiver.isBlob(m.t) {
-                if let r = blobRx.handle(m), r.kind == "clip-image", r.mime == "image/png", settings.clipboardSync {
+                guard let r = blobRx.handle(m), settings.clipboardSync else { return }
+                if r.kind == "clip-image" && r.mime == "image/png" {
                     if BlobReceiver.isSafePNG(r.data) {
                         clipboard.writePNG(r.data)
-                        Log.add("Karşıdan görsel geldi ve panoya kondu (\(r.data.count / 1024) KB).")
+                        Log.add("Karşıdan görsel geldi ve panoya kondu (\(Self.kb(r.data.count))).")
                     } else {
                         Log.add("Gelen görsel reddedildi (PNG değil ya da çok büyük).")
+                    }
+                } else if r.kind == "clip-file" {
+                    let name = BlobReceiver.safeFileName(r.name)
+                    if let url = Incoming.store(r.data, name: name) {
+                        clipboard.writeFile(url)
+                        Log.add("Karşıdan dosya geldi ve panoya kondu: \(name) (\(Self.kb(r.data.count))) — Finder'da Cmd+V ile yapıştırın.")
+                    } else {
+                        Log.add("Gelen dosya kaydedilemedi: \(name)")
                     }
                 }
             }
         }
+    }
+
+    static func kb(_ bytes: Int) -> String {
+        bytes < 1024 * 1024 ? "\(max(1, bytes / 1024)) KB" : String(format: "%.1f MB", Double(bytes) / 1048576)
     }
 
     /// Tuşla birlikte gelen karakter: kısa olmalı, denetim karakteri içermemeli
@@ -387,5 +409,48 @@ final class Controller {
 
     var hosts: [Peer] {
         discovery.peers.values.filter { $0.role == "host" }.sorted { $0.name < $1.name }
+    }
+}
+
+
+// MARK: - Gelen dosyalar
+
+/// Karşıdan gelen dosyalar: ~/Library/Caches/com.gecit.mac/Gelen/<aktarım>/<ad>.
+/// Dosya asla açılmaz/çalıştırılmaz; bir günden eskiler silinir.
+enum Incoming {
+    static var root: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return caches.appendingPathComponent("com.gecit.mac/Gelen", isDirectory: true)
+    }
+
+    static func store(_ data: Data, name: String) -> URL? {
+        cleanup()
+        let dir = root.appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
+        let url = dir.appendingPathComponent(name, isDirectory: false)
+        // Ad temizlendikten sonra bile hedef klasör dışına çıkılamadığını doğrula
+        guard url.standardizedFileURL.deletingLastPathComponent().path == dir.standardizedFileURL.path else { return nil }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try data.write(to: url, options: [.withoutOverwriting])
+            // İndirilmiş dosya gibi işaretle: açılırsa Gatekeeper denetler
+            let q = "0081;\(String(format: "%08x", Int(Date().timeIntervalSince1970)));Gecit;"
+            _ = url.withUnsafeFileSystemRepresentation { path in
+                q.withCString { v in setxattr(path, "com.apple.quarantine", v, strlen(v), 0, 0) }
+            }
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    static func cleanup() {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey]) else { return }
+        let limit = Date().addingTimeInterval(-24 * 3600)
+        for item in items {
+            let created = (try? item.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+            if created < limit { try? fm.removeItem(at: item) }
+        }
     }
 }

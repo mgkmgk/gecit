@@ -11,13 +11,16 @@ enum BlobSender {
     private static var nextId: Int64 = 1
 
     /// send: şifreli kanala mesaj gönderir
-    static func send(kind: String, mime: String, data: Data, via send: ([(String, JV)]) -> Bool) -> Bool {
+    static func send(kind: String, mime: String, data: Data, name: String? = nil,
+                     via send: ([(String, JV)]) -> Bool) -> Bool {
         if data.isEmpty || data.count > MAX_BLOB_BYTES { return false }
         let id = nextId
         nextId += 1
         let chunks = (data.count + BLOB_CHUNK_BYTES - 1) / BLOB_CHUNK_BYTES
-        guard send([("t", .str("blob_begin")), ("id", .int(id)), ("kind", .str(kind)), ("mime", .str(mime)),
-                    ("size", .int(Int64(data.count))), ("chunks", .int(Int64(chunks)))]) else { return false }
+        var begin: [(String, JV)] = [("t", .str("blob_begin")), ("id", .int(id)), ("kind", .str(kind)), ("mime", .str(mime)),
+                                     ("size", .int(Int64(data.count))), ("chunks", .int(Int64(chunks)))]
+        if let name = name { begin.append(("name", .str(name))) }
+        guard send(begin) else { return false }
         for i in 0..<chunks {
             let lo = data.startIndex + i * BLOB_CHUNK_BYTES
             let hi = min(lo + BLOB_CHUNK_BYTES, data.endIndex)
@@ -34,6 +37,7 @@ final class BlobReceiver {
         let id: Int
         let kind: String
         let mime: String
+        let name: String
         let size: Int
         let chunks: Int
         var data: Data
@@ -54,8 +58,8 @@ final class BlobReceiver {
         return Int(d)
     }
 
-    /// Aktarım tamamlandıysa (kind, mime, veri)
-    func handle(_ m: Msg) -> (kind: String, mime: String, data: Data)? {
+    /// Aktarım tamamlandıysa (kind, mime, ad (güvenilmez, ham), veri)
+    func handle(_ m: Msg) -> (kind: String, mime: String, name: String, data: Data)? {
         switch m.t {
         case "blob_begin":
             cur = nil
@@ -67,7 +71,7 @@ final class BlobReceiver {
             var d = Data()
             d.reserveCapacity(size)
             cur = Transfer(id: id, kind: String(kind.prefix(32)), mime: String(mime.prefix(64)),
-                           size: size, chunks: chunks, data: d, next: 0, startedAt: Date())
+                           name: String((m.str("name") ?? "").prefix(1024)), size: size, chunks: chunks, data: d, next: 0, startedAt: Date())
             return nil
         case "blob_chunk":
             guard var c = cur, Self.exactInt(m, "id") == c.id else { return nil }
@@ -89,10 +93,38 @@ final class BlobReceiver {
             guard c.next == c.chunks, c.data.count == c.size else { return nil }
             let hex = SHA256.hash(data: c.data).map { String(format: "%02x", $0) }.joined()
             guard let want = m.str("sha256"), want.lowercased() == hex else { return nil }
-            return (c.kind, c.mime, c.data)
+            return (c.kind, c.mime, c.name, c.data)
         default:
             return nil
         }
+    }
+
+    /// Karşıdan gelen dosya adı güvenilmez: klasör bileşenleri, "..", denetim ve geçersiz
+    /// karakterler atılır, en çok 120 karakter, boşsa "dosya". Windows aygıt adlarına "_" eklenir.
+    static func safeFileName(_ raw: String) -> String {
+        var s = raw
+        if let i = s.lastIndex(where: { $0 == "/" || $0 == "\\" }) { s = String(s[s.index(after: i)...]) }
+        let bad = Set("<>:\"/\\|?*")
+        s = String(String.UnicodeScalarView(s.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7f }))
+        s = String(s.filter { !bad.contains($0) })
+        s = s.trimmingCharacters(in: .whitespaces)
+        while s.hasPrefix(".") { s.removeFirst() }
+        while s.hasSuffix(".") || s.hasSuffix(" ") { s.removeLast() }
+        if s.utf16.count > 120 {
+            // uzantıyı koru
+            let ext = (s as NSString).pathExtension
+            let keepExt = !ext.isEmpty && ext.count <= 16
+            let base = keepExt ? (s as NSString).deletingPathExtension : s
+            let room = 120 - (keepExt ? ext.count + 1 : 0)
+            var b = ""
+            for ch in base { if (b + String(ch)).utf16.count > room { break }; b.append(ch) }
+            s = keepExt ? b + "." + ext : b
+        }
+        if s.isEmpty { return "dosya" }
+        let stem = ((s as NSString).deletingPathExtension).uppercased()
+        let reserved = Set<String>(["CON", "PRN", "AUX", "NUL"]).union((1...9).flatMap { ["COM\($0)", "LPT\($0)"] })
+        if reserved.contains(stem) { s = "_" + s }
+        return s
     }
 
     /// PNG imzası ve boyut denetimi (≤ 16384², ≤ 64 MP)

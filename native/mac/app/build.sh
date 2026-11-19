@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="$(node -p "require('../../../package.json').version" 2>/dev/null || echo 1.0.0)"
+VERSION="${GECIT_VERSION:-$(tr -d "[:space:]" < VERSION)}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 APP="build/Geçit.app"
 MIN=12.0
