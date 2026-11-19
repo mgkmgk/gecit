@@ -5,3 +5,4 @@ native/mac/GecitMacAgent
 test/.interop-*.json
 native/win/app/bin/
 native/win/app/obj/
+dist/

@@ -19,6 +19,19 @@ namespace Gecit
                 return CoreTest(int.Parse(args[1]), args[2]);
 
             bool startHidden = Array.IndexOf(args, "--hidden") >= 0;
+            bool silent = Array.IndexOf(args, "--silent") >= 0;
+
+            // Kurulum / kaldırma (bkz. Installer.cs)
+            if (Array.IndexOf(args, "--uninstall") >= 0)
+            {
+                Application.EnableVisualStyles();
+                return Installer.RunUninstall(silent);
+            }
+            if (Array.IndexOf(args, "--install") >= 0 || Installer.IsSetupFile)
+            {
+                Application.EnableVisualStyles();
+                return Installer.RunInstall(silent, Array.IndexOf(args, "--no-launch") < 0);
+            }
 
             // Sınama ortamı (GECIT_DATA_DIR) asıl uygulamayla aynı anda çalışabilsin diye ayrı kilit kullanır
             string suffix = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GECIT_DATA_DIR"))
@@ -56,7 +69,18 @@ namespace Gecit
                     }) { IsBackground = true, Name = "Gecit.ShowWatcher" };
                     watcher.Start();
 
-                    Application.Run(app.Context);
+                    // Kurulum/kaldırma programı çalışan kopyaya bu olayla "kapan" der
+                    using (var quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Installer.QuitEventName + suffix))
+                    {
+                        var quitWatcher = new Thread(() =>
+                        {
+                            quitEvent.WaitOne();
+                            if (!app.IsDisposed) ui.Post(_ => app.Quit(), null);
+                        }) { IsBackground = true, Name = "Gecit.QuitWatcher" };
+                        quitWatcher.Start();
+
+                        Application.Run(app.Context);
+                    }
                 }
                 GC.KeepAlive(mutex);
             }

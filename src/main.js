@@ -340,6 +340,14 @@ function emitLog(message, level = 'info') {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('gecit:log', entry);
   }
+  // Terminalden başlatıldığında günlük orada da görünsün (pano içeriği/tuşlar asla yazılmaz)
+  console.log(`[${entry.time}] ${level}: ${message}`);
+}
+
+// GECIT_DEBUG=1: gelen/giden mesaj türleri terminale yazılır (içerik yazılmaz)
+const DEBUG = process.env.GECIT_DEBUG === '1';
+function debugLog(text) {
+  if (DEBUG) console.log(`[hata ayıklama] ${text}`);
 }
 
 function syncAgentConfig() {
@@ -471,7 +479,9 @@ function startClipboardWatcher() {
         // Metin varsa metin gider
         if (current !== lastClipText && current.length <= MAX_CLIP_CHARS) {
           lastClipText = current;
-          network.send({ t: 'clip', text: current });
+          if (network.send({ t: 'clip', text: current })) {
+            emitLog(`Pano metni karşıya gönderildi (${current.length} karakter).`);
+          }
         }
         return;
       }
@@ -656,10 +666,17 @@ network.on('log', (msg) => emitLog(msg));
 
 network.on('message', (msg) => {
   // Ağdan gelen her alan doğrulanır/sayıya çevrilir: yerel motora ham metin asla iletilmez
+  if (msg.t !== 'mm' && msg.t !== 'blob_chunk') debugLog(`gelen mesaj: ${msg.t}`);
+
   if (msg.t === 'clip') {
     if (state.clipboardSync && typeof msg.text === 'string' && msg.text.length <= MAX_CLIP_CHARS) {
       lastClipText = msg.text;
-      try { clipboard.writeText(msg.text); } catch {}
+      try {
+        clipboard.writeText(msg.text);
+        emitLog(`Karşıdan gelen metin panoya alındı (${msg.text.length} karakter).`);
+      } catch (err) {
+        emitLog(`Gelen metin panoya yazılamadı: ${err.message}`, 'error');
+      }
     }
     return;
   }

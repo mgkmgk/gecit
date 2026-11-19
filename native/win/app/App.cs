@@ -33,6 +33,8 @@ namespace Gecit
         private volatile bool _remoteActive;
         private bool _quitting;
         private readonly bool _testMode;
+        // GECIT_DEBUG=1: gelen mesaj türleri günlük dosyasına yazılır (içerik yazılmaz)
+        private readonly bool _debug = Environment.GetEnvironmentVariable("GECIT_DEBUG") == "1";
 
         public App(bool startHidden)
         {
@@ -167,7 +169,29 @@ namespace Gecit
         public void Log(string message)
         {
             LastLog = "[" + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "] " + message;
+            WriteLogFile(message);
             Refresh();
+        }
+
+        // Günlük dosyası: sorun giderme için son olaylar (%LOCALAPPDATA%\Gecit\gecit.log).
+        // Pano içeriği ya da tuşlar asla yazılmaz; yalnızca olay açıklamaları.
+        private void WriteLogFile(string message)
+        {
+            try
+            {
+                string path = System.IO.Path.Combine(Settings.Folder, "gecit.log");
+                var info = new System.IO.FileInfo(path);
+                if (info.Exists && info.Length > 512 * 1024)
+                {
+                    string old = path + ".1";
+                    if (System.IO.File.Exists(old)) System.IO.File.Delete(old);
+                    System.IO.File.Move(path, old);
+                }
+                System.IO.File.AppendAllText(path,
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "  " + message + Environment.NewLine,
+                    new System.Text.UTF8Encoding(false));
+            }
+            catch { }
         }
 
         // ------------------------------------------------------------------ Ekran yerleşimi
@@ -354,6 +378,11 @@ namespace Gecit
         // Ağdan gelen her alan doğrulanır
         private void OnMessage(Dictionary<string, object> msg)
         {
+            if (_debug)
+            {
+                string type = Json.GetString(msg, "t");
+                if (type != "blob_chunk") WriteLogFile("[hata ayıklama] gelen mesaj: " + type);
+            }
             if (_clip.HandleMessage(msg)) return; // clip, blob_*
 
             switch (Json.GetString(msg, "t"))

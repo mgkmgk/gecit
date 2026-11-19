@@ -87,7 +87,8 @@ namespace Gecit
                     string text = Clipboard.GetText();
                     if (string.IsNullOrEmpty(text) || text == _lastText || text.Length > MaxTextChars) return;
                     _lastText = text;
-                    _net.SendRaw(Json.Obj("t", "clip", "text", text));
+                    if (_net.SendRaw(Json.Obj("t", "clip", "text", text)))
+                        _log("Pano metni karşıya gönderildi (" + text.Length + " karakter).");
                     return;
                 }
 
@@ -171,10 +172,15 @@ namespace Gecit
                         _lastText = text;
                         try
                         {
-                            Clipboard.SetText(text);
+                            // Pano başka bir uygulamada kilitliyse birkaç kez yeniden denenir
+                            Clipboard.SetDataObject(text, true, 8, 60);
                             _sequence = GetClipboardSequenceNumber(); // kendi yazdığımızı geri gönderme
+                            _log("Karşıdan gelen metin panoya alındı (" + text.Length + " karakter).");
                         }
-                        catch { }
+                        catch (Exception ex)
+                        {
+                            _log("Gelen metin panoya yazılamadı: " + ex.Message);
+                        }
                     }
                     return true;
                 }
@@ -259,7 +265,7 @@ namespace Gecit
                     var data = new DataObject();
                     data.SetData(DataFormats.Bitmap, true, bitmap);
                     data.SetData("PNG", false, pngStream); // saydamlığı koruyan uygulamalar için
-                    Clipboard.SetDataObject(data, true);
+                    Clipboard.SetDataObject(data, true, 8, 60);
                 }
                 _sequence = GetClipboardSequenceNumber(); // kendi yazdığımızı geri gönderme
                 _lastText = "";
