@@ -79,5 +79,24 @@ Bu bölümü her oturum kendi satırı için günceller.
   - Henüz sınanmadı: gerçek kullanıcıyla fare/klavye aktarımı (motor yapay girdiyi yok sayar),
     tepsi menüsü, tam ekran / köşe korumalarının gerçek kullanımı.
   - Sınama ortamı: `GECIT_PORT`, `GECIT_DATA_DIR`, `GECIT_DEBUG=1`.
-- **macOS:** Mac oturumu `native/mac/app/` altında Swift istemcisini yazıyor (yerel commit'ler;
-  push için kullanıcı onayı bekleniyor).
+  - Gerçek Mac'in Swift uygulamasıyla doğrulandı (2026-11-20): eşleşme, PIN'siz yeniden bağlanma,
+    metin, görsel ve dosya panosu iki yönde (özetler aynı).
+  - Bağımsız kod denetimi yapıldı; bulgular düzeltildi (takılı girdi, düğme bırakma, oturum
+    değişimi, depo, pano sınırları, kaldırma komutu).
+- **macOS:** sürüm 2.0.0 — `native/mac/app/` (Swift, AppKit, CryptoKit), yalnız istemci.
+  - Paket: `native/mac/app/build.sh --dmg` → `native/mac/app/dist/Gecit-2.0.0.dmg` (universal,
+    ad-hoc imza). Kaynak Mac'te **yerel** 3 commit olarak duruyor; push kullanıcı onayı bekliyor.
+  - Doğrulandı: kripto Node ile bayt bayt aynı; JS sunucu ve gerçek Windows sunucusuyla eşleşme,
+    yeniden bağlanma, metin/görsel/dosya panosu iki yönde; ad temizleme 19/19.
+  - Sınanmadı: fare/klavye enjeksiyonu, Erişilebilirlik istek akışı, Anahtar Zinciri deposu,
+    arm64 dilimi, Finder'dan açılış.
+
+## Bilinen sınırlar ve sonraki adımlar
+
+- Fare/klavye aktarımı iki yerel uygulama arasında henüz gerçek kullanıcıyla sınanmadı.
+- Çok ekran: Mac'te imleç yalnız ana ekranda dolaşır.
+- İmza: Windows paketi imzasız (SmartScreen uyarır), Mac paketi ad-hoc imzalı (Gatekeeper uyarır;
+  her derlemede Erişilebilirlik izni sıfırlanır). Dağıtım için kod imzalama sertifikaları gerekir.
+- Windows güvenlik duvarı kuralı dosya yoluna bağlıdır: kurulan kopya ilk açılışta izin sorar.
+- Roller sabit: Windows sunucu, Mac istemci. Tersine çevirme sonraki aşama.
+- Pano: tek dosya (16 MiB) ve PNG; klasör, çoklu seçim, zengin metin yok.
