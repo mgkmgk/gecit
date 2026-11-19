@@ -128,6 +128,8 @@ namespace Gecit
         private static long UnixMs => (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
 
         public bool IsConnected { get { lock (_sync) return _active != null; } }
+        /// <summary>Gönderilmeyi bekleyen mesaj sayısı (büyük aktarımlar girdiyi geciktirmesin diye izlenir).</summary>
+        public int PendingSends => _outbox.Count;
         public PeerInfo Peer { get { lock (_sync) return _peer; } }
         public bool PinLocked => Now < Interlocked.Read(ref _lockUntil);
 

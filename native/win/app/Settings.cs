@@ -14,6 +14,10 @@ namespace Gecit
         public bool SwapCtrlCmd = true;
         public bool ClipboardSync = true;
         public bool LaunchAtLogin = true;
+        public bool CornerGuard = true;     // ekran köşelerinde geçişi kapat (Başlat, pencere kapatma düğmesi vb.)
+        public bool SkipFullscreen = true;  // tam ekran uygulama öndeyken geçme
+        public bool ImageClipboard = true;  // panodaki görselleri de eşitle
+        public bool InstallPrompted;        // "kurulsun mu?" sorusu bir kez sorulur
         public double MouseSensitivity = 1.0;
         public int EdgeDelayMs = 0;
         // Uzak ekranın konumu: hangi kenarda ve o kenar boyunca ne kadar kaydırılmış
@@ -52,6 +56,10 @@ namespace Gecit
                 if (obj.TryGetValue("swapCtrlCmd", out v) && v is bool) s.SwapCtrlCmd = (bool)v;
                 if (obj.TryGetValue("clipboardSync", out v) && v is bool) s.ClipboardSync = (bool)v;
                 if (obj.TryGetValue("launchAtLogin", out v) && v is bool) s.LaunchAtLogin = (bool)v;
+                if (obj.TryGetValue("cornerGuard", out v) && v is bool) s.CornerGuard = (bool)v;
+                if (obj.TryGetValue("skipFullscreen", out v) && v is bool) s.SkipFullscreen = (bool)v;
+                if (obj.TryGetValue("imageClipboard", out v) && v is bool) s.ImageClipboard = (bool)v;
+                if (obj.TryGetValue("installPrompted", out v) && v is bool) s.InstallPrompted = (bool)v;
                 double d;
                 if (Json.TryGetNumber(obj, "mouseSensitivity", out d)) s.MouseSensitivity = Math.Max(0.4, Math.Min(2.5, d));
                 if (Json.TryGetNumber(obj, "edgeDelayMs", out d)) s.EdgeDelayMs = (int)Math.Max(0, Math.Min(400, d));
@@ -71,7 +79,9 @@ namespace Gecit
             {
                 File.WriteAllText(FilePath, Json.Obj(
                     "bridgeEnabled", BridgeEnabled, "swapCtrlCmd", SwapCtrlCmd, "clipboardSync", ClipboardSync,
-                    "launchAtLogin", LaunchAtLogin, "mouseSensitivity", MouseSensitivity, "edgeDelayMs", EdgeDelayMs,
+                    "launchAtLogin", LaunchAtLogin, "cornerGuard", CornerGuard, "skipFullscreen", SkipFullscreen,
+                    "imageClipboard", ImageClipboard, "installPrompted", InstallPrompted,
+                    "mouseSensitivity", MouseSensitivity, "edgeDelayMs", EdgeDelayMs,
                     "edge", Edge, "offset", Offset, "remoteW", RemoteW, "remoteH", RemoteH), new UTF8Encoding(false));
             }
             catch { }

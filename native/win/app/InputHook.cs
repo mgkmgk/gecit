@@ -75,6 +75,26 @@ namespace Gecit
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr processId);
         [DllImport("user32.dll")] private static extern short GetKeyState(int nVirtKey);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+        [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
+        [DllImport("user32.dll")] private static extern IntPtr GetDesktopWindow();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);
+
+        public bool SkipFullscreen { get { return _skipFullscreen; } set { _skipFullscreen = value; } }
+
+        // Öndeki pencere bulunduğu monitörü tamamen kaplıyor mu (oyun, tam ekran video, sunum)?
+        private static bool IsForegroundFullscreen(RECT monitor)
+        {
+            IntPtr window = GetForegroundWindow();
+            if (window == IntPtr.Zero || window == GetShellWindow() || window == GetDesktopWindow()) return false;
+            var name = new StringBuilder(64);
+            GetClassName(window, name, name.Capacity);
+            string cls = name.ToString();
+            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd") return false; // masaüstü / görev çubuğu
+            RECT r;
+            if (!GetWindowRect(window, out r)) return false;
+            return r.Left <= monitor.Left && r.Top <= monitor.Top && r.Right >= monitor.Right && r.Bottom >= monitor.Bottom;
+        }
 
         private readonly HookProc _mouseProc;
         private readonly HookProc _keyboardProc;
@@ -88,6 +108,8 @@ namespace Gecit
         private volatile int _edgeDelayMs;
         private double _edgeMin = 0.0, _edgeMax = 1.0; // kenar boyunca geçişin açık olduğu aralık
         private volatile bool _capturing;
+        private volatile bool _skipFullscreen = true; // tam ekran uygulama (oyun, video) öndeyken geçme
+        private bool _leftDown, _rightDown, _middleDown; // sürükleme sırasında geçme
 
         private int _vLeft, _vTop, _vWidth, _vHeight, _anchorX, _anchorY;
         private long _edgeEnterTick, _cooldownUntilTick;
@@ -229,6 +251,16 @@ namespace Gecit
                     return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
 
                 int msg = wParam.ToInt32();
+                if (!_capturing)
+                {
+                    // Düğme durumunu izle: pencere/dosya sürüklenirken kenara gelmek geçiş sayılmaz
+                    if (msg == WM_LBUTTONDOWN) _leftDown = true;
+                    else if (msg == WM_LBUTTONUP) _leftDown = false;
+                    else if (msg == WM_RBUTTONDOWN) _rightDown = true;
+                    else if (msg == WM_RBUTTONUP) _rightDown = false;
+                    else if (msg == WM_MBUTTONDOWN) _middleDown = true;
+                    else if (msg == WM_MBUTTONUP) _middleDown = false;
+                }
                 if (_capturing)
                 {
                     switch (msg)
@@ -262,7 +294,11 @@ namespace Gecit
 
                     IntPtr monitor = MonitorFromPoint(info.pt, 2 /* MONITOR_DEFAULTTONEAREST */);
                     var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
-                    if (GetMonitorInfo(monitor, ref mi))
+                    if (_leftDown || _rightDown || _middleDown)
+                    {
+                        // Sürükleme sürüyor: geçiş yok
+                    }
+                    else if (GetMonitorInfo(monitor, ref mi))
                     {
                         RECT r = mi.rcMonitor;
                         int monW = Math.Max(1, r.Right - r.Left), monH = Math.Max(1, r.Bottom - r.Top);
@@ -291,6 +327,7 @@ namespace Gecit
 
                     // Uzak ekranın hizalanmadığı kısımda kenar normal ekran kenarı gibi davranır
                     if (hit && (ratio < _edgeMin || ratio > _edgeMax)) hit = false;
+                    if (hit && _skipFullscreen && IsForegroundFullscreen(mi.rcMonitor)) hit = false;
 
                     if (hit)
                     {

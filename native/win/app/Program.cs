@@ -20,15 +20,20 @@ namespace Gecit
 
             bool startHidden = Array.IndexOf(args, "--hidden") >= 0;
 
+            // Sınama ortamı (GECIT_DATA_DIR) asıl uygulamayla aynı anda çalışabilsin diye ayrı kilit kullanır
+            string suffix = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GECIT_DATA_DIR"))
+                ? "" : ".Test" + Environment.GetEnvironmentVariable("GECIT_PORT");
+            string showEventName = ShowEventName + suffix;
+
             bool createdNew;
-            using (var mutex = new Mutex(true, MutexName, out createdNew))
+            using (var mutex = new Mutex(true, MutexName + suffix, out createdNew))
             {
                 if (!createdNew)
                 {
                     // Zaten çalışıyor: var olan pencereyi öne getir
                     try
                     {
-                        using (var show = EventWaitHandle.OpenExisting(ShowEventName)) show.Set();
+                        using (var show = EventWaitHandle.OpenExisting(showEventName)) show.Set();
                     }
                     catch { }
                     return 0;
@@ -37,7 +42,7 @@ namespace Gecit
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
 
-                using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
+                using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, showEventName))
                 using (var app = new App(startHidden))
                 {
                     var ui = SynchronizationContext.Current;

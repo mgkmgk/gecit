@@ -90,7 +90,7 @@ c2h = okm[0..32)   h2c = okm[32..64)   confirm = okm[64..96)
 |-----|-----|---------|-------|
 | `ping` / `pong` | ⇄ | `ts` | 2 sn'de bir ping; 8 sn hiçbir şey gelmezse bağlantı bırakılır |
 | `trust` | S→İ | `key` (base64, 32 bayt) | Yalnızca `pair` sonrası: hatırlama anahtarı. İki taraf `karşı id → key` saklar |
-| `info` | ⇄ | `screen:{w,h}`, `kb:"iso"\|"ansi"` | Bağlanınca ve ekran değişince. `kb` yalnızca Mac'ten anlamlıdır |
+| `info` | ⇄ | `screen:{w,h}`, `kb:"iso"\|"ansi"`, `caps:[...]`? | Bağlanınca ve ekran değişince. `kb` yalnızca Mac'ten anlamlıdır. `caps`: desteklenen ekler (bkz. §3.1) |
 | `layout` | S→İ | `edge`, `offset` | Sunucudaki yerleşim (istemci yalnızca gösterir) |
 | `enter` | S→İ | `edge`, `ratio` | İmleç istemci ekranına `edge` kenarından, `ratio` (0..1) konumundan girer |
 | `leave` | S→İ | – | Sunucu kontrolü geri aldı |
@@ -102,6 +102,36 @@ c2h = okm[0..32)   h2c = okm[32..64)   confirm = okm[64..96)
 | `clip` | ⇄ | `text` (≤ 200 000 karakter) | Pano metni |
 
 Alıcı her alanı doğrular (tür, aralık); bilinmeyen `t` yok sayılır.
+
+### 3.1 Ekler (`caps`) ve büyük veri aktarımı (`blob`)
+
+Protokol sürümü değişmeden yeni özellik eklemek için her taraf `info.caps` dizisinde desteklediği
+ekleri bildirir. Karşı taraf bir eki bildirmediyse o eke ait mesajlar **gönderilmez**.
+
+**`"blob"` — görsel pano.** Tek çerçeveye sığmayan veri parçalanarak gönderilir:
+
+| `t` | Alanlar |
+|-----|---------|
+| `blob_begin` | `id` (tam sayı), `kind:"clip-image"`, `mime:"image/png"`, `size` (bayt), `chunks` |
+| `blob_chunk` | `id`, `i` (0'dan başlar, sırayla), `data` (base64) |
+| `blob_end` | `id`, `sha256` (tüm verinin onaltılık özeti) |
+
+- Parça boyutu ham **262 144 bayt** (256 KiB); son parça daha kısa olabilir.
+  `chunks = ceil(size / 262144)`; uyuşmuyorsa aktarım reddedilir.
+- `1 ≤ size ≤ 16 777 216` (16 MiB). Daha büyük görsel gönderilmez.
+- Aynı anda tek gelen aktarım vardır: yeni `blob_begin` öncekini iptal eder. Sıra dışı parça,
+  boyut aşımı ya da 30 sn'yi geçen aktarım iptal edilir.
+- `blob_end`'de parça sayısı, toplam boyut ve `sha256` doğrulanır; yalnızca o zaman panoya yazılır.
+- Alıcı veriyi panoya yazmadan önce PNG imzasını ve boyutlarını denetler
+  (en çok 16384 × 16384 ve 64 milyon piksel).
+- Gönderen, girdi olayları gecikmesin diye parçaları kuyruğu doldurmadan gönderir.
+- Pano kuralı: panoda metin varsa `clip` (metin) gider; metin yoksa ve görsel varsa `blob` gider.
+  Bir taraf karşıdan aldığı içeriği panoya yazdığında bunu **geri göndermez**.
+- `kind` ileride başka türler için ayrılmıştır (ör. dosya); bilinmeyen `kind` yok sayılır.
+
+Başvuru: `src/blob.js` (JS), `native/win/app/ClipboardSync.cs` (C#).
+Sınama: `pwsh test/clip-image-test.ps1 -Exe <Gecit.exe>`; istemci tarafı için
+`node test/interop-client.js <ip> <port> [pin] --send-image=<png> --save-image=<dosya>`.
 
 ## 4. Sunucu kuralları
 

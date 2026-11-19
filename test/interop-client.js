@@ -6,6 +6,16 @@ const fs = require('fs');
 const path = require('path');
 const { GecitNetwork } = require('../src/network');
 
+const crypto = require('crypto');
+const { sendBlob, BlobReceiver, isBlobMessage } = require('../src/blob');
+
+// --send-image=<png>: bağlanınca bu PNG'yi pano görseli olarak gönderir
+// --save-image=<dosya>: karşıdan gelen pano görselini bu dosyaya yazar
+const option = (name) => (process.argv.find((a) => a.startsWith(`--${name}=`)) || '').split('=').slice(1).join('=');
+const sendImage = option('send-image');
+const saveImage = option('save-image');
+const blobReceiver = new BlobReceiver();
+
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const once = process.argv.includes('--once');
 const ip = args[0] || '127.0.0.1';
@@ -24,11 +34,31 @@ client.on('log', (m) => console.log('[log]', m));
 client.on('auth-error', (r) => { console.log('[reddedildi]', r); if (once) process.exit(2); });
 client.on('disconnected', (r) => { console.log('[koptu]', r); if (once) process.exit(3); });
 client.on('latency', (ms) => { if (!once) console.log('[gecikme]', ms, 'ms'); });
-client.on('message', (m) => { received.push(m.t); console.log('[mesaj]', JSON.stringify(m)); });
+client.on('message', (m) => {
+  if (isBlobMessage(m)) {
+    // Görsel pano aktarımı: parçaları birleştir, tamamlanınca özetini yaz ve istenirse dosyaya kaydet
+    const blob = blobReceiver.handle(m);
+    if (blob) {
+      const hash = crypto.createHash('sha256').update(blob.data).digest('hex');
+      received.push('blob');
+      console.log(`[görsel] ${blob.kind} ${blob.mime} ${blob.data.length} bayt sha256=${hash}`);
+      if (saveImage) fs.writeFileSync(saveImage, blob.data);
+    }
+    return;
+  }
+  received.push(m.t);
+  console.log('[mesaj]', JSON.stringify(m));
+});
 client.on('connected', (peer) => {
   console.log('[bağlandı]', JSON.stringify(peer));
-  client.send({ t: 'info', screen: { w: 1512, h: 982 }, kb: 'iso' });
-  client.send({ t: 'clip', text: 'merhaba-sunucu-ığüşöç' });
+  client.send({ t: 'info', screen: { w: 1512, h: 982 }, kb: 'iso', caps: ['blob'] });
+  if (sendImage) {
+    const data = fs.readFileSync(sendImage);
+    const ok = sendBlob((m) => client.send(m), 'clip-image', 'image/png', data);
+    console.log(`[görsel gönderildi] ${ok} ${data.length} bayt sha256=${crypto.createHash('sha256').update(data).digest('hex')}`);
+  }
+  // Görsel gönderiliyorsa metin gönderilmez (aksi halde metin panodaki görselin üzerine yazar)
+  if (!sendImage) client.send({ t: 'clip', text: 'merhaba-sunucu-ığüşöç' });
   client.send({ t: 'return', edge: 'left', ratio: 0.5 });
   if (once) {
     setTimeout(() => {

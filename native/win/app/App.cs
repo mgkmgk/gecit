@@ -12,8 +12,6 @@ namespace Gecit
 {
     internal sealed class App : IDisposable
     {
-        private const int MaxClipChars = 200000;
-
         public readonly ApplicationContext Context = new ApplicationContext();
         public readonly Settings S;
         public readonly Network Net;
@@ -29,11 +27,10 @@ namespace Gecit
         private readonly InputHook _hook;
         private readonly NotifyIcon _tray;
         private readonly ToolStripMenuItem _launchItem;
-        private readonly System.Windows.Forms.Timer _clipTimer;
+        private readonly ClipboardSync _clip;
         private readonly Icon _icon;
         private MainForm _form;
         private volatile bool _remoteActive;
-        private string _lastClip = "";
         private bool _quitting;
         private readonly bool _testMode;
 
@@ -88,11 +85,8 @@ namespace Gecit
             _tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowWindow(); };
             UpdateTray();
 
-            // --- Pano
-            try { if (Clipboard.ContainsText()) _lastClip = Clipboard.GetText(); } catch { }
-            _clipTimer = new System.Windows.Forms.Timer { Interval = 700 };
-            _clipTimer.Tick += (s, e) => PollClipboard();
-            _clipTimer.Start();
+            // --- Pano (metin + görsel)
+            _clip = new ClipboardSync(Net, S, Log);
 
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
 
@@ -111,6 +105,7 @@ namespace Gecit
                 Log("Sunucu başlatılamadı (port " + Net.DataPort + " kullanımda olabilir — Geçit'in başka bir sürümü açık mı?): " + ex.Message);
             }
             SyncHook();
+            Refresh();
 
             if (!startHidden) ShowWindow();
         }
@@ -156,6 +151,11 @@ namespace Gecit
         public void Refresh()
         {
             UpdateTray();
+            if (_testMode)
+            {
+                // Yalnızca sınama ortamı (GECIT_DATA_DIR): otomatik sınamalar PIN'i buradan okur
+                try { System.IO.File.WriteAllText(System.IO.Path.Combine(Settings.Folder, "pin.txt"), Net.Pin ?? ""); } catch { }
+            }
             if (_form != null && !_form.IsDisposed && _form.Visible) _form.Invalidate();
         }
 
@@ -246,13 +246,23 @@ namespace Gecit
             double a = Math.Max(0, start), b = Math.Min(L, start + R);
             double min = 0, max = 1;
             if (b > a) { min = a / L; max = b / L; }
+            if (S.CornerGuard)
+            {
+                // Köşe koruması: ekranın köşelerine yakın kısımda geçiş yapılmaz
+                const double corner = 0.03;
+                min = Math.Max(min, corner);
+                max = Math.Min(max, 1 - corner);
+            }
+            _hook.SkipFullscreen = S.SkipFullscreen;
             _hook.Configure(S.Edge, Net.IsConnected && S.BridgeEnabled, S.EdgeDelayMs, min, max);
         }
 
         private void SendScreenInfo()
         {
             if (!Net.IsConnected) return;
-            Net.SendRaw(Json.Obj("t", "info", "screen", new Json.Raw(Json.Obj("w", LocalW, "h", LocalH)), "kb", "ansi"));
+            // caps: desteklenen protokol ekleri ("blob" = görsel pano aktarımı)
+            Net.SendRaw(Json.Obj("t", "info", "screen", new Json.Raw(Json.Obj("w", LocalW, "h", LocalH)),
+                "kb", "ansi", "caps", new Json.Raw("[\"blob\"]")));
             SendLayout();
         }
 
@@ -276,6 +286,9 @@ namespace Gecit
         public void SetBridgeEnabled(bool value) { S.BridgeEnabled = value; AfterSettingChange(); }
         public void SetSwapCtrlCmd(bool value) { S.SwapCtrlCmd = value; AfterSettingChange(); }
         public void SetClipboardSync(bool value) { S.ClipboardSync = value; AfterSettingChange(); }
+        public void SetCornerGuard(bool value) { S.CornerGuard = value; AfterSettingChange(); }
+        public void SetSkipFullscreen(bool value) { S.SkipFullscreen = value; AfterSettingChange(); }
+        public void SetImageClipboard(bool value) { S.ImageClipboard = value; AfterSettingChange(); }
         public void SetMouseSensitivity(double value) { S.MouseSensitivity = Math.Max(0.4, Math.Min(2.5, value)); AfterSettingChange(); }
         public void SetEdgeDelay(int value) { S.EdgeDelayMs = Math.Max(0, Math.Min(400, value)); AfterSettingChange(); }
 
@@ -332,6 +345,7 @@ namespace Gecit
         {
             _hook.SetCapture(false);
             _remoteActive = false;
+            _clip.OnDisconnected();
             Log("Bağlantı kesildi" + (string.IsNullOrEmpty(reason) ? "" : ": " + reason) + ".");
             SyncHook();
             Refresh();
@@ -340,21 +354,16 @@ namespace Gecit
         // Ağdan gelen her alan doğrulanır
         private void OnMessage(Dictionary<string, object> msg)
         {
+            if (_clip.HandleMessage(msg)) return; // clip, blob_*
+
             switch (Json.GetString(msg, "t"))
             {
-                case "clip":
-                {
-                    string text = Json.GetString(msg, "text");
-                    if (S.ClipboardSync && !string.IsNullOrEmpty(text) && text.Length <= MaxClipChars)
-                    {
-                        _lastClip = text;
-                        try { Clipboard.SetText(text); } catch { }
-                    }
-                    break;
-                }
                 case "info":
                 {
                     RemoteIsIso = Json.GetString(msg, "kb") == "iso";
+                    object caps;
+                    msg.TryGetValue("caps", out caps);
+                    _clip.PeerSupportsBlob = caps is object[] list && Array.IndexOf(list, "blob") >= 0;
                     var screen = Json.GetObject(msg, "screen");
                     double w, h;
                     if (Json.TryGetNumber(screen, "w", out w) && Json.TryGetNumber(screen, "h", out h)
@@ -380,21 +389,6 @@ namespace Gecit
                     break;
                 }
             }
-        }
-
-        private void PollClipboard()
-        {
-            if (!S.ClipboardSync || !Net.IsConnected) return;
-            string current;
-            try
-            {
-                if (!Clipboard.ContainsText()) return;
-                current = Clipboard.GetText();
-            }
-            catch { return; }
-            if (string.IsNullOrEmpty(current) || current == _lastClip || current.Length > MaxClipChars) return;
-            _lastClip = current;
-            Net.SendRaw(Json.Obj("t", "clip", "text", current));
         }
 
         // ------------------------------------------------------------------ Kanca olayları (kanca iş parçacığı — hızlı dönmeli)
@@ -455,7 +449,7 @@ namespace Gecit
             if (IsDisposed) return;
             IsDisposed = true;
             SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
-            try { _clipTimer.Stop(); _clipTimer.Dispose(); } catch { }
+            try { _clip.Dispose(); } catch { }
             try { _hook.Dispose(); } catch { }
             try { Net.Dispose(); } catch { }
             try { _tray.Visible = false; _tray.Dispose(); } catch { }

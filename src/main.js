@@ -5,7 +5,9 @@ const os = require('os');
 const net = require('net');
 const { GecitNetwork, isLanAddress } = require('./network');
 const { AgentBridge } = require('./agent-bridge');
+const crypto = require('crypto');
 const { OPPOSITE_EDGE, mapWinKeyToMacKeyCode } = require('./protocol');
+const { sendBlob, BlobReceiver, isBlobMessage, MAX_BLOB_BYTES } = require('./blob');
 
 if (process.platform === 'win32') app.setAppUserModelId('com.gecit.app');
 
@@ -184,7 +186,8 @@ function refreshLocalScreen() {
 // Bağlantı kurulunca: ekran boyutunu bildir; sunucu ayrıca yerleşimi gönderir
 function sendScreenInfo() {
   if (!network.connected) return;
-  network.send({ t: 'info', screen: state.localScreen, kb: state.localKeyboard });
+  // caps: desteklenen protokol ekleri ("blob" = görsel pano aktarımı)
+  network.send({ t: 'info', screen: state.localScreen, kb: state.localKeyboard, caps: ['blob'] });
   if (network.role === 'host') {
     network.send({ t: 'layout', edge: state.layout.edge, offset: state.layout.offset });
   }
@@ -271,7 +274,10 @@ function showWindow() {
 }
 
 let lastClipText = '';
+let lastImageSig = '';
+let imageTick = 0;
 let clipTimer = null;
+const blobReceiver = new BlobReceiver();
 
 function createPortalIcon(size = 32, scaleFactor = 1) {
   const buf = Buffer.alloc(size * size * 4);
@@ -456,16 +462,68 @@ function forceLocalControl() {
 
 function startClipboardWatcher() {
   try { lastClipText = clipboard.readText() || ''; } catch { lastClipText = ''; }
+  lastImageSig = clipboardImageSignature();
   clipTimer = setInterval(() => {
     if (!state.clipboardSync || !network.connected) return;
     try {
       const current = clipboard.readText();
-      if (current && current !== lastClipText && current.length <= 200000) {
-        lastClipText = current;
-        network.send({ t: 'clip', text: current });
+      if (current) {
+        // Metin varsa metin gider
+        if (current !== lastClipText && current.length <= MAX_CLIP_CHARS) {
+          lastClipText = current;
+          network.send({ t: 'clip', text: current });
+        }
+        return;
+      }
+
+      // Görsel: karşı taraf destekliyorsa. Görseli okumak pahalı olduğu için ~2 sn'de bir bakılır.
+      if (!state.peerBlob || ++imageTick % 3 !== 0) return;
+      const sig = clipboardImageSignature();
+      if (!sig || sig === lastImageSig) return;
+      lastImageSig = sig;
+      const png = clipboard.readImage().toPNG();
+      if (png.length > MAX_BLOB_BYTES) {
+        emitLog('Panodaki görsel çok büyük, gönderilmedi.', 'warn');
+        return;
+      }
+      if (sendBlob((m) => network.send(m), 'clip-image', 'image/png', png)) {
+        emitLog(`Panodaki görsel karşıya gönderildi (${Math.max(1, Math.round(png.length / 1024))} KB).`);
       }
     } catch {}
   }, 700);
+}
+
+// Panodaki görselin kısa imzası (değişti mi diye bakmak için); görsel yoksa ''
+function clipboardImageSignature() {
+  try {
+    if (!clipboard.availableFormats().some((f) => f.startsWith('image/'))) return '';
+    const img = clipboard.readImage();
+    if (img.isEmpty()) return '';
+    const { width, height } = img.getSize();
+    return `${width}x${height}:${crypto.createHash('sha1').update(img.toBitmap()).digest('hex')}`;
+  } catch {
+    return '';
+  }
+}
+
+// Karşıdan gelen PNG'yi panoya yazar (yalnızca gerçek ve makul boyutlu PNG kabul edilir)
+function putClipboardImage(png) {
+  const magic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (png.length < 33 || !png.subarray(0, 8).equals(magic)) return;
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  if (width < 1 || height < 1 || width > 16384 || height > 16384 || width * height > 64e6) {
+    emitLog('Gelen görsel çok büyük, panoya yazılmadı.', 'warn');
+    return;
+  }
+  try {
+    const image = nativeImage.createFromBuffer(png);
+    if (image.isEmpty()) return;
+    clipboard.writeImage(image);
+    lastClipText = '';
+    lastImageSig = clipboardImageSignature(); // kendi yazdığımızı geri gönderme
+    emitLog(`Karşıdan gelen görsel panoya alındı (${width}×${height}) — yapıştırılabilir.`, 'ok');
+  } catch {}
 }
 
 // --- Native Agent Events ---
@@ -581,6 +639,8 @@ network.on('disconnected', (reason) => {
     agent.setCapture(false);
   }
   state.activeTarget = 'local';
+  state.peerBlob = false;
+  blobReceiver.reset();
   emitLog(`Bağlantı kesildi${reason ? ': ' + reason : ''}.`, 'warn');
   syncAgentConfig();
   broadcastState();
@@ -604,8 +664,16 @@ network.on('message', (msg) => {
     return;
   }
 
+  if (isBlobMessage(msg)) {
+    if (!state.clipboardSync) return;
+    const blob = blobReceiver.handle(msg);
+    if (blob && blob.kind === 'clip-image' && blob.mime === 'image/png') putClipboardImage(blob.data);
+    return;
+  }
+
   if (msg.t === 'info') {
     state.remoteKeyboard = msg.kb === 'iso' ? 'iso' : 'ansi';
+    state.peerBlob = Array.isArray(msg.caps) && msg.caps.includes('blob');
     const remote = validScreen(msg.screen);
     if (remote) {
       state.remoteScreen = remote;
@@ -790,6 +858,19 @@ app.whenReady().then(() => {
   agent.start();
   network.start();
   startClipboardWatcher();
+
+  // Yalnızca geliştirme/sınama: arayüze tıklamadan eşleşme.
+  // GECIT_PAIR_IP ve GECIT_PAIR_PIN verilirse açılışta o sunucuya o PIN ile bağlanır.
+  const pairIp = String(process.env.GECIT_PAIR_IP || '').trim();
+  const pairPin = String(process.env.GECIT_PAIR_PIN || '').replace(/\D/g, '').slice(0, 6);
+  if (pairIp && pairPin && net.isIPv4(pairIp) && isLanAddress(pairIp)) {
+    setTimeout(() => {
+      if (network.role === 'client' && !network.connected) {
+        emitLog(`Ortam değişkeniyle eşleşme deneniyor: ${pairIp}`);
+        network.connectToHost(pairIp, pairPin);
+      }
+    }, 1500);
+  }
 });
 
 app.on('before-quit', () => {
