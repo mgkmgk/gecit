@@ -1,17 +1,18 @@
 Geçit — macOS
 
 KURULUM
-1. Geçit.app'i Uygulamalar klasörüne sürükleyin.
-2. İlk açılışta macOS "geliştiricisi doğrulanamadı" diyebilir (uygulama Apple
-   Developer ID ile imzalı değil). Geçit.app'e sağ tıklayın > Aç > Aç.
-   Gerekirse: Sistem Ayarları > Gizlilik ve Güvenlik > "Yine de Aç".
-3. Sistem Ayarları > Gizlilik ve Güvenlik > Erişilebilirlik'te Geçit'e izin verin
-   (fare ve klavyeyi bu Mac'te kullanabilmek için gerekir).
+1. Disk görüntüsündeki Geçit'e sağ tıklayın > Aç > Aç. (Uygulama Apple Developer ID
+   ile imzalı olmadığından macOS ilk açılışta uyarır; gerekirse Sistem Ayarları >
+   Gizlilik ve Güvenlik > "Yine de Aç".)
+2. Geçit "Uygulamalar klasörüne kurayım mı?" diye sorar: "Kur ve Aç". Eski bir Geçit
+   varsa onu kapatıp yerine kurar.
+3. Kurulum ekranında "İzin Ver"e basın ve açılan Sistem Ayarları'nda Geçit'in
+   anahtarını açın. Geçit izni kendiliğinden fark eder.
 4. macOS yerel ağ izni sorarsa "İzin Ver" deyin.
 
 EŞLEŞME
 - Windows'ta Geçit açık olmalı; iki bilgisayar aynı ağda olmalı.
-- Menü çubuğundaki Geçit simgesi > Geçit'i Aç. Windows bilgisayarını listede seçin,
+- Menü çubuğundaki Geçit simgesi > Geçit'i Aç. Sunucular listesinde Windows'un yanındaki Eşleş'e basın,
   Windows penceresindeki 6 haneli PIN'i girin, Bağlan'a basın.
 - Eşleştikten sonra PIN bir daha sorulmaz; Mac açılınca kendiliğinden bağlanır.
 

@@ -58,6 +58,9 @@ final class Controller {
     private var pingTimer: Timer?
 
     var onChange: (() -> Void)?
+    /// Karşı taraf imleci göndermek istedi ama Erişilebilirlik izni yok
+    var onNeedsPermission: (() -> Void)?
+    private var lastPermNotice = Date.distantPast
 
     var connected: Bool { session != nil }
     var connecting: Bool { pending != nil }
@@ -359,6 +362,17 @@ final class Controller {
         case "enter":
             let edge = m.str("edge").flatMap { EDGES.contains($0) ? $0 : nil } ?? "left"
             let ratio = m.num("ratio").map { max(0, min(1, $0)) } ?? 0.5
+            // İzin yoksa imleç Mac'e alınmaz: macOS hareketi uygular ama tıklama ve tuşları yutar,
+            // kullanıcı Mac'te mahsur kalırdı. İmleç hemen Windows'a geri verilir.
+            if !InputEngine.accessibilityGranted {
+                send([("t", .str("return")), ("edge", .str(edge)), ("ratio", .dbl(ratio))])
+                if Date().timeIntervalSince(lastPermNotice) > 10 {
+                    lastPermNotice = Date()
+                    Log.add("İmleç bu Mac'e alınmadı: Erişilebilirlik izni yok.")
+                    onNeedsPermission?()
+                }
+                return
+            }
             remoteActive = true
             input.enter(edge: edge, ratio: ratio)
             onChange?()

@@ -15,7 +15,9 @@ func acquireSingleInstanceLock() -> Bool {
     return flock(fd, LOCK_EX | LOCK_NB) == 0 // fd bilerek kapatılmaz: süreç boyunca tutulur
 }
 
-if !acquireSingleInstanceLock() {
+let singleInstanceLocked = acquireSingleInstanceLock()
+// Disk görüntüsünden açılan yeni sürüm, çalışan eski kopyayı kapatıp yerine kurulabilsin
+if !singleInstanceLocked && !AppMover.isFromImage {
     FileHandle.standardError.write(Data("Geçit zaten çalışıyor.\n".utf8))
     let me = ProcessInfo.processInfo.processIdentifier
     if let other = NSRunningApplication.runningApplications(withBundleIdentifier: "com.gecit.mac")
