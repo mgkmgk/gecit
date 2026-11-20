@@ -72,8 +72,8 @@ Sınama: `node test/interop-client.js 127.0.0.1 <port> <pin>` ve gerçek Mac (El
 
 Bu bölümü her oturum kendi satırı için günceller.
 
-- **Windows:** sürüm 2.1.0 — `native/win/app/`, tek dosya ~125 KB, .NET Framework 4.8.
-  (2.1.0, 2.0.0 ile aynı koddur; sürüm numarası macOS uygulamasıyla eşitlendi.)
+- **Windows:** sürüm 2.1.1 — `native/win/app/`, tek dosya ~125 KB, .NET Framework 4.8.
+  (2.1.0 ve 2.1.1, 2.0.0 ile aynı koddur; sürüm numarası macOS uygulamasıyla eşitlendi.)
   - Paket: `pwsh native/win/app/paketle.ps1` → `dist/windows/` (`GecitKurulum.exe`, `Gecit.exe`,
     `SHA256.txt`, `OKUBENI.txt`). Kurulum programı uygulamanın kendisidir (harici araç yok).
   - Özellikler: şifreli sunucu, hatırlanan cihazlar, serbest ekran yerleşimi, klavye düzeni
@@ -89,7 +89,7 @@ Bu bölümü her oturum kendi satırı için günceller.
     metin, görsel ve dosya panosu iki yönde (özetler aynı).
   - Bağımsız kod denetimi yapıldı; bulgular düzeltildi (takılı girdi, düğme bırakma, oturum
     değişimi, depo, pano sınırları, kaldırma komutu).
-- **macOS:** sürüm 2.1.0 — `native/mac/app/` (Swift, AppKit, CryptoKit), yalnız istemci.
+- **macOS:** sürüm 2.1.1 (ayrıntı: [native/mac/DEVIR.md](../native/mac/DEVIR.md)) — `native/mac/app/` (Swift, AppKit, CryptoKit), yalnız istemci.
   - Paket: `native/mac/app/build.sh --dmg` → `native/mac/app/dist/Gecit-<sürüm>.dmg` (universal,
     ad-hoc imza). Aşağıdaki doğrulamalar 2.0.0 ile yapıldı.
   - Doğrulandı: kripto Node ile bayt bayt aynı; JS sunucu ve gerçek Windows sunucusuyla eşleşme,
@@ -100,10 +100,10 @@ Bu bölümü her oturum kendi satırı için günceller.
 ## Bilinen sınırlar ve sonraki adımlar
 
 - Fare/klavye aktarımı iki yerel uygulama arasında henüz gerçek kullanıcıyla sınanmadı.
-- **Mac uyurken geçiş (açık sorun, 2026-11-20):** Mac'in ekranı uykudayken Windows'tan geçilince
-  ekran uyanmıyor. Neden: `Input.swift` girdiyi `CGEvent.post` ile veriyor; macOS yapay olayları
-  kullanıcı etkinliği saymaz, ekranı uyandırmaz. Uygulamada güç yönetimi çağrısı yok.
-  - Çözüm (Mac): `enter` gelince ve girdi sürerken (birkaç saniyede bir)
+- **Mac uyurken geçiş (2026-11-20, macOS 2.1.1'de düzeltildi, gerçek uykuda doğrulanmadı):**
+  Mac'in ekranı uykudayken Windows'tan geçilince ekran uyanmıyordu. Neden: `Input.swift` girdiyi
+  `CGEvent.post` ile veriyor; macOS yapay olayları kullanıcı etkinliği saymaz, ekranı uyandırmaz.
+  - Düzeltme (commit `35aa391`): `enter` gelince ve girdi sürerken (en çok 2 sn'de bir)
     `IOPMAssertionDeclareUserActivity(..., kIOPMUserActiveLocal, &id)` çağrılır (`IOKit.pwr_mgt`);
     `caffeinate -u` ile aynı düzenek, ekranı uyandırır ve boşta sayacını sıfırlar.
   - Mac tümüyle uyursa (yalnız ekran değil) TCP bağlantısı kopar; Windows geçiş yapmaz ve
