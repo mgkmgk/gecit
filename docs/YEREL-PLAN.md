@@ -72,7 +72,8 @@ Sınama: `node test/interop-client.js 127.0.0.1 <port> <pin>` ve gerçek Mac (El
 
 Bu bölümü her oturum kendi satırı için günceller.
 
-- **Windows:** sürüm 2.0.0 — `native/win/app/`, tek dosya ~115 KB, .NET Framework 4.8.
+- **Windows:** sürüm 2.1.0 — `native/win/app/`, tek dosya ~125 KB, .NET Framework 4.8.
+  (2.1.0, 2.0.0 ile aynı koddur; sürüm numarası macOS uygulamasıyla eşitlendi.)
   - Paket: `pwsh native/win/app/paketle.ps1` → `dist/windows/` (`GecitKurulum.exe`, `Gecit.exe`,
     `SHA256.txt`, `OKUBENI.txt`). Kurulum programı uygulamanın kendisidir (harici araç yok).
   - Özellikler: şifreli sunucu, hatırlanan cihazlar, serbest ekran yerleşimi, klavye düzeni
@@ -88,9 +89,9 @@ Bu bölümü her oturum kendi satırı için günceller.
     metin, görsel ve dosya panosu iki yönde (özetler aynı).
   - Bağımsız kod denetimi yapıldı; bulgular düzeltildi (takılı girdi, düğme bırakma, oturum
     değişimi, depo, pano sınırları, kaldırma komutu).
-- **macOS:** sürüm 2.0.0 — `native/mac/app/` (Swift, AppKit, CryptoKit), yalnız istemci.
-  - Paket: `native/mac/app/build.sh --dmg` → `native/mac/app/dist/Gecit-2.0.0.dmg` (universal,
-    ad-hoc imza).
+- **macOS:** sürüm 2.1.0 — `native/mac/app/` (Swift, AppKit, CryptoKit), yalnız istemci.
+  - Paket: `native/mac/app/build.sh --dmg` → `native/mac/app/dist/Gecit-<sürüm>.dmg` (universal,
+    ad-hoc imza). Aşağıdaki doğrulamalar 2.0.0 ile yapıldı.
   - Doğrulandı: kripto Node ile bayt bayt aynı; JS sunucu ve gerçek Windows sunucusuyla eşleşme,
     yeniden bağlanma, metin/görsel/dosya panosu iki yönde; ad temizleme 19/19.
   - Sınanmadı: fare/klavye enjeksiyonu, Erişilebilirlik istek akışı, Anahtar Zinciri deposu,
@@ -99,6 +100,16 @@ Bu bölümü her oturum kendi satırı için günceller.
 ## Bilinen sınırlar ve sonraki adımlar
 
 - Fare/klavye aktarımı iki yerel uygulama arasında henüz gerçek kullanıcıyla sınanmadı.
+- **Mac uyurken geçiş (açık sorun, 2026-11-20):** Mac'in ekranı uykudayken Windows'tan geçilince
+  ekran uyanmıyor. Neden: `Input.swift` girdiyi `CGEvent.post` ile veriyor; macOS yapay olayları
+  kullanıcı etkinliği saymaz, ekranı uyandırmaz. Uygulamada güç yönetimi çağrısı yok.
+  - Çözüm (Mac): `enter` gelince ve girdi sürerken (birkaç saniyede bir)
+    `IOPMAssertionDeclareUserActivity(..., kIOPMUserActiveLocal, &id)` çağrılır (`IOKit.pwr_mgt`);
+    `caffeinate -u` ile aynı düzenek, ekranı uyandırır ve boşta sayacını sıfırlar.
+  - Mac tümüyle uyursa (yalnız ekran değil) TCP bağlantısı kopar; Windows geçiş yapmaz ve
+    uyandıracak bir yol kalmaz. Seçenek: bağlıyken ve prizdeyken
+    `kIOPMAssertionTypePreventUserIdleSystemSleep` tutmak (ekran kapanır, bağlantı yaşar).
+  - Sınanmalı: uyanınca kilit ekranı çıkıyorsa parolanın Windows klavyesinden yazılıp yazılamadığı.
 - Çok ekran: Mac'te imleç yalnız ana ekranda dolaşır.
 - İmza: Windows paketi imzasız (SmartScreen uyarır), Mac paketi ad-hoc imzalı (Gatekeeper uyarır;
   her derlemede Erişilebilirlik izni sıfırlanır). Dağıtım için kod imzalama sertifikaları gerekir.
