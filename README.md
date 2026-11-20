@@ -1,75 +1,71 @@
 # Geçit
 
-**Geçit**, yan yana duran Windows ve macOS bilgisayarlar arasında **tek fare, tek klavye ve ortak pano** kullanmanı sağlayan hafif, sıfır gecikmeli bir yazılımsal KVM uygulamasıdır.
+**Geçit**, yan yana duran Windows ve macOS bilgisayarlar arasında **tek fare, tek klavye ve ortak pano** kullanmanı sağlayan hafif bir yazılımsal KVM uygulamasıdır.
+
+İki tarafta da işletim sisteminin kendi araçlarıyla yazılmış yerel bir uygulama çalışır: Windows'ta C#, macOS'ta Swift. Çalışırken harici hiçbir şey gerekmez.
+
+| | Windows | macOS |
+|---|---|---|
+| Rol | Sunucu (fare ve klavyenin sahibi) | İstemci |
+| Kaynak | `native/win/app/` (C#, .NET Framework 4.8, WinForms) | `native/mac/app/` (Swift, AppKit, CryptoKit) |
+| Paket | `GecitKurulum.exe`, ~125 KB | `Gecit-<sürüm>.dmg`, ~465 KB (universal) |
+| Gereksinim | Windows 10 / 11 | macOS 12 ve üstü |
 
 ## Özellikler
-- **Kenardan Geçiş (Edge Switching):** Windows ekranının sağ (veya seçtiğin sol/üst/alt) kenarına fareyi götürdüğünde imleç doğrudan Mac ekranına geçer.
-- **Fare + Klavye Aktarımı:** Hareket, sol/sağ/orta tıklama, sürükle-bırak, çift tıklama, kaydırma tekerleği ve klavye aktarımı.
-- **Akıllı `Ctrl ↔ Cmd` Eşleme:** Windows'ta `Ctrl+C / Ctrl+V` yaptığında Mac'te `Cmd+C / Cmd+V` olarak çalışır.
-- **Ortak Pano (Clipboard Sync):** Windows'ta kopyaladığın metni Mac'te, Mac'te kopyaladığını Windows'ta anında yapıştırabilirsin.
-- **Otomatik Yerel Ağ Keşfi + PIN ile Eşleşme:** Aynı Wi-Fi/Ethernet ağındaki cihazları otomatik bulur, 6 haneli PIN ile eşleşir.
-- **Hatırlanan Cihazlar:** PIN yalnızca ilk eşleşmede sorulur. Eşleşen cihaz hatırlanır ve sonraki açılışlarda kendiliğinden bağlanır. İstenirse "Unut" ile silinir.
-- **Serbest Ekran Yerleşimi:** Uzak ekranı sürükleyerek istediğin kenara ve hizaya bırak (Windows ekran ayarlarındaki gibi). İmleç iki ekran arasında doğru yükseklikten geçer.
-- **Sistem Tepsisi + Açılışta Başlat:** Pencere kapatılınca tepside (macOS'ta menü çubuğunda) simge olarak çalışmaya devam eder; bilgisayar açılınca arka planda başlar. macOS'ta Dock simgesi isteğe bağlıdır.
-- **Acil Kurtarma Kısayolu:** `Ctrl + Alt + Esc` ile kontrolü anında Windows'a geri alabilirsin.
+- **Kenardan geçiş:** Fareyi Windows ekranının seçtiğin kenarına götürdüğünde imleç Mac ekranına geçer; geldiğin kenardan geri döner.
+- **Fare ve klavye aktarımı:** Hareket, tıklama, sürükle-bırak, kaydırma tekerleği ve klavye.
+- **Klavye düzeni uyumu:** Windows hangi karakteri yazacaksa Mac'e o karakter gider (Türkçe Q, AltGr dahil).
+- **`Ctrl ↔ Cmd` eşleme:** Windows'taki `Ctrl+C / Ctrl+V`, Mac'te `Cmd+C / Cmd+V` olarak çalışır.
+- **Ortak pano:** Metin, görsel (ekran görüntüsü dahil) ve tek dosya (16 MiB'a kadar) iki yönde eşitlenir. Mac'te alınan ekran görüntüsü Windows'ta `Ctrl+V` ile yapıştırılır; tersi de geçerlidir.
+- **Serbest ekran yerleşimi:** Uzak ekranı sürükleyerek istediğin kenara ve hizaya bırak. İmleç iki ekran arasında doğru yükseklikten geçer.
+- **Hatırlanan cihazlar:** PIN yalnızca ilk eşleşmede sorulur; sonraki açılışlarda kendiliğinden bağlanır. "Unut" ile silinir.
+- **Kısayollar:** `Ctrl + Alt + ok tuşu` (uzak ekranın yönü) ile geç, ters okla geri dön. `Ctrl + Alt + Esc` kontrolü her durumda Windows'a geri alır.
+- **Yanlışlıkla geçişi önleme:** Pencere sürüklerken, ekran köşelerinde ve tam ekran uygulama öndeyken geçmez.
+- **Tepsi / menü çubuğu:** Pencere kapatılınca simge olarak çalışmaya devam eder; bilgisayar açılınca arka planda başlar.
 
 ## Güvenlik
 - **Şifreli kanal:** Tuşlar, fare ve pano AES-256-GCM ile şifrelenir; her bağlantıda geçici X25519 anahtar değişimi yapılır.
 - **PIN ağda gönderilmez:** İlk eşleşme SPEKE (parola doğrulamalı anahtar değişimi) ile yapılır; ağı dinleyen biri PIN'i deneyerek bulamaz. 5 hatalı denemede PIN yenilenir ve eşleşme 60 sn kilitlenir.
 - **Yalnızca yerel ağ:** Yerel ağ dışından gelen bağlantılar reddedilir. Kimliği doğrulanmamış bağlantı etkin oturumu etkileyemez.
-- **Harici bağımlılık yok:** Çalışma zamanında yalnızca Electron ve Node'un yerleşik `crypto` modülü kullanılır. Hatırlama anahtarları işletim sisteminin kasasıyla (Windows DPAPI / macOS Anahtar Zinciri) şifrelenir.
-- **Sürüm uyumu:** Protokol v2'dir; iki bilgisayarda da aynı (güncel) sürüm çalışmalıdır.
+- **Harici bağımlılık yok:** Yalnızca işletim sisteminin kendi kütüphaneleri kullanılır. Hatırlama anahtarları işletim sisteminin kasasıyla (Windows DPAPI / macOS Anahtar Zinciri) korunur.
+- **Gelen dosyalar açılmaz:** Karşıdan gelen dosya yalnızca ayrı bir klasöre yazılır ve panoya konur; adı temizlenir, hiçbir zaman çalıştırılmaz.
+- **Günlük:** `%LOCALAPPDATA%\Gecit\gecit.log`; pano içeriği ve tuşlar asla yazılmaz.
 
----
+## Kurulum
 
-## Yerel uygulamalar (Electron'suz)
+### Windows (sunucu)
+1. `GecitKurulum.exe`'yi çalıştır. Yönetici yetkisi istemez; yalnızca bu kullanıcı için kurar.
+2. Windows Güvenlik Duvarı izin sorarsa **Özel ağlar** için izin ver (UDP `45889` keşif, TCP `45890` veri).
+3. Kaldırmak için: Ayarlar → Uygulamalar → Geçit.
 
-Geçit, Electron yerine işletim sisteminin kendi araçlarıyla yazılmış yerel uygulamalara taşınıyor.
-Çalışırken harici hiçbir şey gerekmez; iki sürüm de aynı protokolü ([docs/PROTOKOL.md](docs/PROTOKOL.md))
-konuşur ve Electron sürümüyle karşılıklı çalışır.
+### macOS (istemci)
+1. `Gecit-<sürüm>.dmg`'yi aç, Geçit'i Uygulamalar'a sürükle.
+2. İlk açılışta Geçit'e sağ tıkla → **Aç** (paket Apple Developer ID ile imzalı değildir).
+3. **Sistem Ayarları → Gizlilik ve Güvenlik → Erişilebilirlik** bölümünden Geçit'e izin ver; yerel ağ izni sorarsa izin ver.
 
-| | Windows | macOS |
+Ayrıntı: [native/mac/app/BENIOKU.txt](native/mac/app/BENIOKU.txt).
+
+### Eşleştirme
+1. Windows'ta Geçit penceresi 6 haneli bir **PIN** gösterir.
+2. Mac'te menü çubuğundaki Geçit simgesi → **Geçit'i Aç**; listeden Windows bilgisayarını seç, PIN'i gir, **Bağlan**'a bas. Bu yalnızca ilk seferde gerekir.
+3. Windows'ta **Ekran Yerleşimi** bölümünde Mac ekranını masandaki gerçek konumuna sürükle.
+4. Fareyi o kenardan geçir.
+
+## Kaynaktan derleme
+
+| | Komut | Çıktı |
 |---|---|---|
-| Kaynak | `native/win/app/` (C#, .NET Framework 4.8) | `native/mac/app/` (Swift, AppKit, CryptoKit) |
-| Rol | Sunucu (fare ve klavyenin sahibi) | İstemci |
-| Boyut | tek dosya, ~115 KB | — |
-| Paket | `pwsh native/win/app/paketle.ps1` → `dist/windows/` | `native/mac/app/build.sh` → `.app` + `.dmg` |
+| Windows | `pwsh native/win/app/paketle.ps1` (.NET SDK gerekir) | `dist/windows/` |
+| macOS | `native/mac/app/build.sh --dmg` (Xcode komut satırı araçları gerekir) | `native/mac/app/dist/` |
 
-Yerel Windows uygulamasındaki ek özellikler:
-- **Görsel pano:** Mac'te alınan ekran görüntüsü Windows'ta `Ctrl+V` ile yapıştırılır; tersi de geçerlidir.
-- **Klavye düzeni uyumu:** Windows hangi karakteri yazacaksa Mac'e o karakter gider (Türkçe Q, AltGr dahil).
-- **Kısayolla geçiş:** `Ctrl + Alt + ok tuşu` (uzak ekranın yönü) ile geç, ters okla geri dön.
-- **Yanlışlıkla geçişi önleme:** Pencere sürüklerken, ekran köşelerinde ve tam ekran uygulama öndeyken geçmez.
-- **Kendi kurulum programı:** `GecitKurulum.exe` yönetici yetkisi istemeden kurar; Ayarlar → Uygulamalar'dan kaldırılır.
-- **Günlük:** `%LOCALAPPDATA%\Gecit\gecit.log` (pano içeriği ve tuşlar asla yazılmaz).
+## Depo düzeni
+- `native/win/app/` — Windows uygulaması.
+- `native/mac/app/` — macOS uygulaması.
+- `docs/PROTOKOL.md` — iki uygulamanın konuştuğu kablo protokolü (v2).
+- `docs/YEREL-PLAN.md` — iş bölümü, durum ve bilinen sınırlar.
+- `src/`, `test/` — protokolün Node ile yazılmış başvuru uygulaması ve sınama araçları. Yalnızca geliştirirken kullanılır; Node'un yerleşik modülleri dışında bir şey gerektirmez, uygulamalarla birlikte dağıtılmaz.
 
-Sınamalar: `npm run test:net`, `pwsh test/clip-image-test.ps1 -Exe <Gecit.exe>`,
-`pwsh test/ui-test.ps1 -Exe <Gecit.exe>`, `npx electron test/electron-clip-test.js`.
+Sınamalar: `node test/net-test.js src/network.js`, `pwsh test/clip-image-test.ps1 -Exe <Gecit.exe>`, `pwsh test/ui-test.ps1 -Exe <Gecit.exe>`.
 
----
-
-## Electron sürümü — Kurulum ve Çalıştırma
-
-### 1. Windows Bilgisayarda (Ana PC / Sunucu)
-```powershell
-npm install
-npm run build:win-agent
-npm start
-```
-> **Not:** Windows Güvenlik Duvarı ilk açılışta izin sorarsa **Özel ağlar (Private networks)** için izin verin (Port `45889` UDP keşif ve `45890` TCP veri kanalı kullanılır).
-
-### 2. macOS Bilgisayarda (Uzak PC / İstemci)
-Bu proje klasörünü Mac bilgisayarına kopyala ve terminalde şu komutları çalıştır:
-```bash
-npm install
-npm run build:mac-agent
-npm start
-```
-> **macOS İzin Adımı (Tek Seferlik):** Mac'in fare ve klavyesini kontrol edebilmek için **Sistem Ayarları → Gizlilik ve Güvenlik → Erişilebilirlik (Accessibility)** bölümünden **Terminal** (veya **Electron / Geçit**) uygulamasına izin verin.
-
-### 3. Eşleştirme
-1. Windows'ta **Geçit** otomatik olarak **Ana PC (Sunucu)** modunda açılır ve 6 haneli bir **PIN** gösterir.
-2. Mac'te **Geçit** otomatik olarak **Uzak PC (İstemci)** modunda açılır ve Windows bilgisayarını listede bulur.
-3. Listeden Windows bilgisayarını seç, PIN kodunu gir ve **Bağlan**'a tıkla. Bu yalnızca ilk seferde gerekir.
-4. Windows'ta **Ekran Yerleşimi** bölümünde Mac ekranını masandaki gerçek konumuna sürükle.
-5. Fareyi o kenardan geçir — artık Mac'i yönetiyorsun!
+## Geçmiş
+Geçit ilk olarak Electron ile yazılmıştı (özgün proje: [mgkmgk/gecit](https://github.com/mgkmgk/gecit)). 2.0.0 sürümüyle Electron tümüyle kaldırıldı; Electron sürümünün son hâli git geçmişinde, `3f74719` commit'inde durur.

@@ -1,9 +1,10 @@
 # Geçit Protokolü v2
 
 Bu belge iki tarafın (Windows sunucu, macOS istemci) uyması gereken kablo protokolünü tanımlar.
-**Başvuru uygulaması `src/network.js` dosyasıdır**; bu belgeyle çelişirse kod geçerlidir.
-Yerel (C# / Swift) uygulamalar bu protokolü **aynen** uygular; böylece Electron sürümüyle
-karşılıklı çalışır ve taraflar birbirinden bağımsız olarak geçirilebilir.
+**Başvuru uygulaması `src/network.js` dosyasıdır** (Node, yalnızca sınama için; uygulamalarla
+dağıtılmaz); bu belgeyle çelişirse kod geçerlidir.
+Yerel (C# / Swift) uygulamalar bu protokolü **aynen** uygular; böylece birbirleriyle ve
+`test/` altındaki sınama araçlarıyla karşılıklı çalışır.
 
 ## 1. Keşif (UDP)
 

@@ -1,12 +1,17 @@
 # Yerel Uygulamaya Geçiş Planı
 
-Hedef: Electron'u kaldırmak. Windows'ta C#, macOS'ta Swift ile yazılmış, birkaç MB'lık,
+Hedef: Electron'u kaldırmak. Windows'ta C#, macOS'ta Swift ile yazılmış, 1 MB'ın altında,
 ek kurulum gerektirmeyen tepsi / menü çubuğu uygulamaları.
 
-Electron sürümü (`src/`) yerel sürümler aynı işi yapana kadar **depoda kalır** ve başvuru
-uygulamasıdır. Kablo protokolü değişmez (bkz. [PROTOKOL.md](PROTOKOL.md)); bu sayede
-yerel Windows ↔ Electron Mac ve Electron Windows ↔ yerel Mac birlikte çalışır,
-taraflar birbirini beklemeden geçirilir.
+**Durum (2026-11-20): Electron depodan kaldırıldı.** Electron uygulaması (`src/main.js`,
+`src/renderer/`, eski `GecitWinAgent.cs` / `GecitMacAgent.swift` ajanları) silindi; son hâli git
+geçmişinde `3f74719` commit'inde durur. `src/` altında yalnızca protokolün Node başvuru
+uygulaması (`network.js`, `blob.js`, `protocol.js`) kaldı: `test/` araçları bunu kullanır,
+Node'un yerleşik modülleri dışında bir şey gerektirmez ve uygulamalarla dağıtılmaz.
+Kablo protokolü değişmedi (bkz. [PROTOKOL.md](PROTOKOL.md)).
+
+Aşağıdaki "gereksinimler" bölümleri geçiş sırasında yazıldı ve tarihçe olarak duruyor;
+güncel durum için "Durum" ve "Bilinen sınırlar" bölümlerine bakın.
 
 ## Kapsam (1. aşama)
 
@@ -73,7 +78,7 @@ Bu bölümü her oturum kendi satırı için günceller.
   - Özellikler: şifreli sunucu, hatırlanan cihazlar, serbest ekran yerleşimi, klavye düzeni
     çevirisi, metin + görsel pano, sürükleme/köşe/tam ekran korumaları, tepsi, açılışta başlat,
     kurulum/kaldırma, günlük dosyası.
-  - Otomatik sınamalar: `test/clip-image-test.ps1` (pano, 6/6), `test/ui-test.ps1` (arayüz, 18/18),
+  - Otomatik sınamalar: `test/clip-image-test.ps1` (pano, 13/13), `test/ui-test.ps1` (arayüz, 19/19),
     kur–doğrula–kaldır döngüsü (15/15), `node test/net-test.js src/network.js` (19/19).
   - Gerçek Mac (Electron istemci) ile doğrulandı: eşleşme, PIN'siz yeniden bağlanma, PC→Mac metin.
   - Henüz sınanmadı: gerçek kullanıcıyla fare/klavye aktarımı (motor yapay girdiyi yok sayar),
@@ -85,7 +90,7 @@ Bu bölümü her oturum kendi satırı için günceller.
     değişimi, depo, pano sınırları, kaldırma komutu).
 - **macOS:** sürüm 2.0.0 — `native/mac/app/` (Swift, AppKit, CryptoKit), yalnız istemci.
   - Paket: `native/mac/app/build.sh --dmg` → `native/mac/app/dist/Gecit-2.0.0.dmg` (universal,
-    ad-hoc imza). Kaynak Mac'te **yerel** 3 commit olarak duruyor; push kullanıcı onayı bekliyor.
+    ad-hoc imza).
   - Doğrulandı: kripto Node ile bayt bayt aynı; JS sunucu ve gerçek Windows sunucusuyla eşleşme,
     yeniden bağlanma, metin/görsel/dosya panosu iki yönde; ad temizleme 19/19.
   - Sınanmadı: fare/klavye enjeksiyonu, Erişilebilirlik istek akışı, Anahtar Zinciri deposu,

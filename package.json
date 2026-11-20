@@ -1,14 +1,12 @@
 {
   "name": "gecit",
-  "version": "1.0.0",
+  "version": "2.0.0",
+  "private": true,
   "description": "Geçit — Windows ve macOS arasında tek fare, tek klavye ve ortak pano köprüsü",
-  "main": "src/main.js",
   "scripts": {
-    "start": "electron .",
-    "build:win-agent": "powershell -ExecutionPolicy Bypass -Command \"& 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe' /nologo /optimize+ /target:exe /out:native\\win\\GecitWinAgent.exe native\\win\\GecitWinAgent.cs\"",
-    "build:win-app": "dotnet build native/win/app/Gecit.csproj -c Release -nologo",
-    "test:net": "node test/net-test.js src/network.js",
-    "build:mac-agent": "swiftc -O native/mac/GecitMacAgent.swift -o native/mac/GecitMacAgent"
+    "build:win": "dotnet build native/win/app/Gecit.csproj -c Release -nologo",
+    "package:win": "pwsh native/win/app/paketle.ps1",
+    "test:net": "node test/net-test.js src/network.js"
   },
   "keywords": [
     "kvm",
@@ -18,8 +16,5 @@
     "macos",
     "gecit"
   ],
-  "license": "MIT",
-  "devDependencies": {
-    "electron": "^45.4.1"
-  }
+  "license": "MIT"
 }
