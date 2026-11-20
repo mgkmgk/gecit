@@ -85,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Disk görüntüsünden açıldıysa Uygulamalar'a taşı ve oradan yeniden aç
         if AppMover.moveIfNeeded() { return }
         if !singleInstanceLocked { exit(0) }
+        AccessibilityRepair.runIfNeeded()
         // İlk kurulum: Windows'taki gibi açılışta başlat varsayılan açık
         if Bundle.main.bundlePath.hasPrefix("/Applications/"),
            !UserDefaults.standard.bool(forKey: "gecit.installed") {
@@ -204,4 +205,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func disconnect() { ctl.disconnect(manual: true) }
     @objc private func quit() { NSApp.terminate(nil) }
+}
+
+// MARK: - Güncelleme sonrası izin kaydı
+
+/// İmzası değişen yeni sürüm (ad-hoc imza her derlemede değişir) macOS'a başka bir uygulama
+/// gibi görünür: Erişilebilirlik listesindeki eski kayıt açık görünür ama işe yaramaz ve yeni
+/// sürüm listeye eklenmez. Sürüm değiştiyse ve izin yoksa eski kayıt, uygulama izin sormadan
+/// ÖNCE silinir; böylece "İzin Ver" yeni sürümü listeye ekler. Developer ID imzalı sürümlerde
+/// izin güncellemeden sonra da geçerli kalır, bu durumda hiçbir şey yapılmaz.
+enum AccessibilityRepair {
+    static func runIfNeeded() {
+        let info = Bundle.main.infoDictionary
+        let ver = info?["CFBundleShortVersionString"] as? String ?? ""
+        let build = info?["CFBundleVersion"] as? String ?? ""
+        let attrs = try? FileManager.default.attributesOfItem(atPath: Bundle.main.executablePath ?? "")
+        let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let stamp = "\(ver)-\(build)-\(Int(mtime))"
+        let key = "gecit.lastBuildStamp"
+        let d = UserDefaults.standard
+        defer { d.set(stamp, forKey: key) }
+        guard let last = d.string(forKey: key), last != stamp, !InputEngine.accessibilityGranted else { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        p.arguments = ["reset", "Accessibility", Bundle.main.bundleIdentifier ?? "com.gecit.mac"]
+        do {
+            try p.run()
+            p.waitUntilExit()
+            Log.add("Yeni sürüm: eski Erişilebilirlik kaydı temizlendi, izin yeniden istenecek.")
+        } catch {}
+    }
 }

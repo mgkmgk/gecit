@@ -576,7 +576,7 @@ final class GecitView: NSView {
             self?.needsDisplay = true
         }
         if setupAsked {
-            text("İzin bekleniyor…  Geçit listede zaten açık görünüyorsa anahtarı kapatıp yeniden aç.",
+            text("İzin bekleniyor…  Geçit listede yoksa altındaki + ile Uygulamalar > Geçit'i ekle.",
                  T.small, T.yellow, NSRect(x: r.minX + 24, y: b.maxY + 12, width: cw - 48, height: 32),
                  align: .center, wrap: true)
         }

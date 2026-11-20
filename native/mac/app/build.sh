@@ -59,7 +59,12 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 SIGN_ID="${GECIT_SIGN_ID:--}"
 echo "• codesign ($SIGN_ID)"
-codesign --force --sign "$SIGN_ID" --identifier com.gecit.mac --timestamp=none "$APP"
+if [ "$SIGN_ID" = "-" ]; then
+  codesign --force --sign - --identifier com.gecit.mac --timestamp=none "$APP"
+else
+  # Developer ID: noterlik için sertleştirilmiş çalışma ortamı ve zaman damgası gerekir
+  codesign --force --sign "$SIGN_ID" --identifier com.gecit.mac --options runtime --timestamp "$APP"
+fi
 codesign --verify --strict "$APP"
 lipo -info "$APP/Contents/MacOS/Gecit"
 echo "✓ $APP ($VERSION, yapı $BUILD)"
@@ -74,5 +79,16 @@ if [ "$DMG" = 1 ]; then
   OUT="dist/Gecit-$VERSION.dmg"
   rm -f "$OUT"
   hdiutil create -volname "Geçit" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$OUT" >/dev/null
+  if [ "$SIGN_ID" != "-" ]; then
+    codesign --force --sign "$SIGN_ID" --timestamp "$OUT"
+  fi
+  # Noterlik (Apple onayı): GECIT_NOTARY_PROFILE = "xcrun notarytool store-credentials" ile
+  # Anahtar Zinciri'ne kaydedilmiş profil adı. Onaylanan dmg'de macOS uyarı göstermez.
+  if [ -n "${GECIT_NOTARY_PROFILE:-}" ]; then
+    echo "• noterlik (Apple onayı bekleniyor, birkaç dakika sürebilir)"
+    xcrun notarytool submit "$OUT" --keychain-profile "$GECIT_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$OUT"
+    spctl --assess --type open --context context:primary-signature -v "$OUT"
+  fi
   echo "✓ $OUT ($(du -h "$OUT" | cut -f1))"
 fi
