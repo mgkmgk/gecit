@@ -5,6 +5,7 @@ import Foundation
 import CoreGraphics
 import ApplicationServices
 import Carbon
+import IOKit.pwr_mgt
 
 final class InputEngine {
     /// İmleç giriş kenarından geri çıktı: (kenar, oran)
@@ -22,6 +23,18 @@ final class InputEngine {
     private var lastClickPos = CGPoint.zero
     private var clickCount: Int64 = 1
     private var modFlags: CGEventFlags = []
+    private var activityID: IOPMAssertionID = 0
+    private var lastActivity: TimeInterval = 0
+
+    /// macOS yapay (CGEvent) girdiyi kullanıcı etkinliği saymaz: uykudaki ekran uyanmaz, boşta sayacı
+    /// sıfırlanmaz. Girdi geldikçe etkinliği kendimiz bildiririz (`caffeinate -u` ile aynı düzenek).
+    /// Sık çağrılır; IOKit'e en çok 2 saniyede bir gidilir. `force`: karşıdan giriş anı, hemen bildir.
+    private func noteActivity(force: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if !force && now - lastActivity < 2 { return }
+        lastActivity = now
+        IOPMAssertionDeclareUserActivity("Geçit: uzaktan fare/klavye" as CFString, kIOPMUserActiveLocal, &activityID)
+    }
 
     static var accessibilityGranted: Bool { AXIsProcessTrusted() }
 
@@ -49,6 +62,7 @@ final class InputEngine {
         returnEdge = edge
         active = true
         modFlags = []
+        noteActivity(force: true)
         switch edge {
         case "left":
             cx = Double(screen.minX) + 4
@@ -107,6 +121,7 @@ final class InputEngine {
 
     func mouseMove(dx: Int, dy: Int) {
         if !active { return }
+        noteActivity()
         cx += Double(dx)
         cy += Double(dy)
 
@@ -160,6 +175,7 @@ final class InputEngine {
         case "middle": middleDown = down; type = down ? .otherMouseDown : .otherMouseUp; button = .center
         default: return
         }
+        if down { noteActivity() }
         if down && name == "left" {
             let now = Date().timeIntervalSince1970
             let dist = hypot(pt.x - lastClickPos.x, pt.y - lastClickPos.y)
@@ -176,6 +192,7 @@ final class InputEngine {
 
     /// Windows WHEEL_DELTA çentik başına 120; macOS satır birimine ölçeklenir
     func wheel(dx: Int, dy: Int) {
+        noteActivity()
         let lineY = Int32(dy != 0 ? dy / 40 : 0)
         let lineX = Int32(dx != 0 ? -dx / 40 : 0)
         if let ev = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: lineY, wheel2: lineX, wheel3: 0) {
@@ -187,6 +204,7 @@ final class InputEngine {
     /// text: Windows klavye düzeninin bu tuş için ürettiği karakter(ler); verilmişse aynen yazılır
     func key(code: UInt16, down: Bool, text: [UniChar]) {
         updateModifier(code, down)
+        if down { noteActivity() }
         if let ev = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down) {
             ev.flags = modFlags
             if !text.isEmpty { ev.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text) }
